@@ -57,4 +57,13 @@ public interface IAiRuntimeClient
         object request,
         CancellationToken cancellationToken = default
     );
+
+    /// <summary>
+    /// Mô tả diagram/ảnh nhúng trong Docs (Gemini Vision) để Sprint Review / Assessor chấm được phần hình.
+    /// Gọi POST /v1/vision/describe-diagrams.
+    /// </summary>
+    Task<DescribeDiagramsRuntimeResponse> DescribeDiagramsAsync(
+        object request,
+        CancellationToken cancellationToken = default
+    );
 }

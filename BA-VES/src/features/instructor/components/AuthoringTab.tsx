@@ -1,6 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
+﻿import { useEffect, useMemo, useState } from "react";
+import { toast } from "../../../utils/systemToast";
+import { systemConfirm } from "../../../utils/systemConfirm";
 import { createPortal } from "react-dom";
 import {
+  ArrowLeft,
   CheckCircle2,
   Copy,
   Layers3,
@@ -14,7 +17,7 @@ import {
   type ScenarioDefinitionDto,
 } from "../../../services/scenarioAuthoringService";
 import { AuthoringRubricsManager } from "./AuthoringRubricsManager";
-import { AuthoringTemplatesManager } from "./AuthoringTemplatesManager";
+import { SprintTemplateAttach } from "./SprintTemplateAttach";
 import {
   createSprintPlan,
   emptySprintPlans,
@@ -35,14 +38,49 @@ import {
   ReadableProse,
 } from "../../../components/common/ReadableProse";
 import { classNames } from "../../../utils/format";
+import { catalogService, type ApplicationItem, type IndustryItem } from "../../../services/catalogService";
 import { useApp } from "../../../contexts/AppContext";
 import { isAdminRole } from "../../../utils/roles";
-import type {
-  ScenarioVersion,
-  StakeholderPersona,
-  AgentKnowledgeItem,
-  ScenarioEventConfig,
+import {
+  knowledgeAccessTypeFromApi,
+  knowledgeAccessTypeToApi,
+  dedupeScenarioCards,
+  type ScenarioVersion,
+  type StakeholderPersona,
+  type AgentKnowledgeItem,
+  type KnowledgeAccessLevel,
+  type KnowledgePersonaAccess,
+  type ScenarioEventConfig,
 } from "../instructorData";
+
+const KNOWLEDGE_ACCESS_OPTIONS: Array<{ value: KnowledgeAccessLevel; label: string }> = [
+  { value: "Knows", label: "Biết đầy đủ (Knows)" },
+  { value: "Partial", label: "Biết một phần (Partial)" },
+  { value: "DoesNotKnow", label: "Không biết (DoesNotKnow)" },
+];
+
+function accessTypeShortLabel(accessType: KnowledgeAccessLevel): string {
+  if (accessType === "Partial") return "Partial";
+  if (accessType === "DoesNotKnow") return "DoesNotKnow";
+  return "Knows";
+}
+
+function resolvePersonaAccess(k: AgentKnowledgeItem): KnowledgePersonaAccess[] {
+  if (k.personaAccess && k.personaAccess.length > 0) return k.personaAccess;
+  return (k.knownByStakeholders || []).map((personaCode) => ({
+    personaCode,
+    accessType: "Knows" as const,
+    isHidden: k.confidentiality === "Tuyệt mật",
+  }));
+}
+
+function formatPersonaAccessMeta(k: AgentKnowledgeItem): string {
+  const rows = resolvePersonaAccess(k);
+  if (!rows.length) return "—";
+  return rows
+    .map((a) => `${a.personaCode}:${accessTypeShortLabel(a.accessType)}${a.isHidden ? "(ẩn)" : ""}`)
+    .join(", ");
+}
 
 function statusTone(status: string): "green" | "amber" | "red" | "navy" | "gray" {
   if (status === "Đã ban hành") return "green";
@@ -52,10 +90,11 @@ function statusTone(status: string): "green" | "amber" | "red" | "navy" | "gray"
   return "amber";
 }
 
-function applicationIdForDomain(domain: ScenarioVersion["domain"]) {
-  if (domain === "Tài chính") return 3; // DIGITAL_LOS
-  if (domain === "Bán lẻ") return 4; // LMS_PROMO
-  return 2; // WMS_COLD
+function domainFromIndustry(name: string): ScenarioVersion["domain"] {
+  const normalized = name.toLowerCase();
+  if (normalized.includes("bán lẻ") || normalized.includes("retail")) return "Bán lẻ";
+  if (normalized.includes("tài chính") || normalized.includes("fin")) return "Tài chính";
+  return "Chuỗi cung ứng";
 }
 
 function categoryToApi(category: AgentKnowledgeItem["category"]) {
@@ -167,7 +206,6 @@ interface BlueprintDraft {
 const emptyPersonaForm = () => ({
   name: "",
   role: "",
-  department: "",
   businessGoal: "",
   authority: "",
   knowledgeBoundary: "",
@@ -223,6 +261,8 @@ interface AuthoringTabProps {
     }
   ) => void;
   onSubmitForReview: (scenarioId: string) => void;
+  /** Trang admin chỉ có một danh sách. Trang instructor tách kịch bản của tôi và thư viện hệ thống. */
+  listMode?: "admin" | "instructor";
 }
 
 const emptyBlueprint = (): BlueprintDraft => ({
@@ -265,16 +305,20 @@ export function AuthoringTab({
   onRemoveScenario,
   onReplaceScenarioAssets,
   onSubmitForReview,
+  listMode = "instructor",
 }: AuthoringTabProps) {
   const { user } = useApp();
   const isAdminAuthor = isAdminRole(user?.roles);
-  /** Hai phần trong cùng trang: danh sách | tạo mới */
-  const [workspaceSection, setWorkspaceSection] = useState<"list" | "create">("list");
+  /** Danh sách, tạo kịch bản mới, hoặc trang soạn version — không gắn form dưới danh sách. */
+  const [workspaceSection, setWorkspaceSection] = useState<"list" | "create" | "editor">("list");
   const isCreatePage = workspaceSection === "create";
+  const isEditorPage = workspaceSection === "editor";
+  const isListPage = workspaceSection === "list";
 
   const [selectedScenarioId, setSelectedScenarioId] = useState<string>(scenarios[0]?.scenarioId || "");
+  const [creatingVersionFor, setCreatingVersionFor] = useState<string | null>(null);
   const [activeSubTab, setActiveSubTab] = useState<
-    "blueprint" | "personas" | "knowledge" | "rules" | "events" | "rubrics" | "templates"
+    "blueprint" | "personas" | "knowledge" | "rules" | "events" | "rubrics"
   >("blueprint");
   const [domainFilter, setDomainFilter] = useState<string>("all");
   const [blueprint, setBlueprint] = useState<BlueprintDraft>(emptyBlueprint());
@@ -312,17 +356,67 @@ export function AuthoringTab({
     code: "",
     domain: "Chuỗi cung ứng" as ScenarioVersion["domain"],
   });
+  const [catalogIndustries, setCatalogIndustries] = useState<IndustryItem[]>([]);
+  const [catalogApps, setCatalogApps] = useState<ApplicationItem[]>([]);
+  const [selectedIndustryId, setSelectedIndustryId] = useState<number | "">("");
+  const [appMode, setAppMode] = useState<"existing" | "new">("existing");
+  const [selectedApplicationId, setSelectedApplicationId] = useState<number | "">("");
+  const [newAppForm, setNewAppForm] = useState({ code: "", name: "" });
+  const appsInIndustry = catalogApps.filter((app) => app.industry.id === selectedIndustryId);
+
+  useEffect(() => {
+    if (!isCreatingNew) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const [industries, apps] = await Promise.all([
+          catalogService.getIndustries(),
+          catalogService.getApplications(),
+        ]);
+        if (cancelled) return;
+        setCatalogIndustries(industries);
+        setCatalogApps(apps);
+        setSelectedIndustryId((current) => {
+          if (current !== "" && industries.some((item) => item.id === current)) return current;
+          return industries[0]?.id ?? "";
+        });
+      } catch (err) {
+        if (!cancelled) toast.alert(err instanceof Error ? err.message : "Không tải được danh sách ứng dụng.");
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [isCreatingNew]);
+
+  useEffect(() => {
+    if (selectedIndustryId === "") return;
+    const industry = catalogIndustries.find((item) => item.id === selectedIndustryId);
+    if (industry) {
+      setNewScenForm((form) =>
+        form.domain === domainFromIndustry(industry.name)
+          ? form
+          : { ...form, domain: domainFromIndustry(industry.name) }
+      );
+    }
+    setSelectedApplicationId((current) => {
+      const matches = catalogApps.filter((app) => app.industry.id === selectedIndustryId);
+      if (current !== "" && matches.some((app) => app.id === current)) return current;
+      return matches[0]?.id ?? "";
+    });
+  }, [selectedIndustryId, catalogApps, catalogIndustries]);
 
   const [personaForm, setPersonaForm] = useState<PersonaFormState>(emptyPersonaForm);
 
-  const [newKnoForm, setNewKnoForm] = useState({
+  const emptyKnowledgeForm = () => ({
     code: "",
     title: "",
     category: "Quy tắc nghiệp vụ" as AgentKnowledgeItem["category"],
     content: "",
     confidentiality: "Nội bộ" as AgentKnowledgeItem["confidentiality"],
-    personaCodes: [] as string[],
+    personaAccess: [] as KnowledgePersonaAccess[],
   });
+  const [newKnoForm, setNewKnoForm] = useState(emptyKnowledgeForm);
 
   const [newEventForm, setNewEventForm] = useState({
     title: "",
@@ -369,8 +463,8 @@ export function AuthoringTab({
   }, [isCreatingNew, draftScenario, scenarios, selectedScenarioId]);
 
   const filteredScenarios = scenarios.filter((s) => domainFilter === "all" || s.domain === domainFilter);
-  const myScenarios = filteredScenarios.filter((s) => !s.isSystemLibrary);
-  const libraryScenarios = filteredScenarios.filter((s) => s.isSystemLibrary);
+  const myScenarios = dedupeScenarioCards(filteredScenarios.filter((s) => !s.isSystemLibrary));
+  const libraryScenarios = dedupeScenarioCards(filteredScenarios.filter((s) => s.isSystemLibrary));
   const scenarioPersonas = isCreatingNew
     ? []
     : personas.filter((p) => p.scenarioId === (currentScenario?.scenarioId || selectedScenarioId));
@@ -410,11 +504,13 @@ export function AuthoringTab({
   };
 
   const selectExistingScenario = (scenarioId: string) => {
-    setWorkspaceSection("list");
+    setWorkspaceSection("editor");
     setIsCreatingNew(false);
     setCreatingScenario(false);
     setNewScenForm({ title: "", code: "", domain: "Chuỗi cung ứng" });
     setSelectedScenarioId(scenarioId);
+    setActiveSubTab("blueprint");
+    document.getElementById("app-main-scroll")?.scrollTo({ top: 0, behavior: "smooth" });
   };
 
   const openListSection = () => {
@@ -512,7 +608,7 @@ export function AuthoringTab({
         scenarioId: def.scenarioCode,
         name: p.name,
         role: p.stakeholderRole,
-        department: p.department || "",
+        department: "",
         businessGoal: p.goals || "",
         authority: p.responsibilities || "",
         knowledgeBoundary: p.painPoints || "",
@@ -525,25 +621,31 @@ export function AuthoringTab({
     });
 
     const personaCodeByName = new Map(nextPersonas.map((p) => [p.name, p.code || ""]));
-    const nextKnowledge: AgentKnowledgeItem[] = (def.knowledgeItems || []).map((k) => ({
-      id: `KNO-${k.id}`,
-      code: k.code,
-      scenarioId: def.scenarioCode,
-      title: k.title,
-      category:
-        k.category === 1
-          ? "Thực tế quy trình"
-          : k.category === 2
-            ? "Ràng buộc dữ liệu"
-            : k.category === 4
-              ? "Kiến trúc hệ thống"
-              : "Quy tắc nghiệp vụ",
-      content: normalizeMultilineText(k.content),
-      confidentiality: k.accessList?.some((a) => a.isHidden) ? "Tuyệt mật" : "Nội bộ",
-      knownByStakeholders: (k.accessList || [])
-        .map((a) => personaCodeByName.get(a.personaName) || a.personaName)
-        .filter(Boolean),
-    }));
+    const nextKnowledge: AgentKnowledgeItem[] = (def.knowledgeItems || []).map((k) => {
+      const personaAccess: KnowledgePersonaAccess[] = (k.accessList || []).map((a) => ({
+        personaCode: personaCodeByName.get(a.personaName) || a.personaName,
+        accessType: knowledgeAccessTypeFromApi(a.accessType),
+        isHidden: !!a.isHidden,
+      }));
+      return {
+        id: `KNO-${k.id}`,
+        code: k.code,
+        scenarioId: def.scenarioCode,
+        title: k.title,
+        category:
+          k.category === 1
+            ? "Thực tế quy trình"
+            : k.category === 2
+              ? "Ràng buộc dữ liệu"
+              : k.category === 4
+                ? "Kiến trúc hệ thống"
+                : "Quy tắc nghiệp vụ",
+        content: normalizeMultilineText(k.content),
+        confidentiality: personaAccess.some((a) => a.isHidden) ? "Tuyệt mật" : "Nội bộ",
+        knownByStakeholders: personaAccess.map((a) => a.personaCode).filter(Boolean),
+        personaAccess,
+      };
+    });
 
     const nextEvents: ScenarioEventConfig[] = (def.events || []).map((ev) => {
       const triggerType = triggerFromApi(ev.triggerType, ev.triggerConditionJson);
@@ -596,7 +698,6 @@ export function AuthoringTab({
       code: p.code || slugCode("P", p.name, index),
       name: p.name,
       stakeholderRole: p.role,
-      department: p.department || undefined,
       responsibilities: p.authority || undefined,
       goals: p.businessGoal || undefined,
       painPoints: p.knowledgeBoundary || undefined,
@@ -613,21 +714,29 @@ export function AuthoringTab({
     const codeByName = new Map(personaPayload.map((p) => [p.name, p.code]));
 
     const knowledgePayload = scenarioKnowledge.map((k, index) => {
-      const accessCodes = (k.knownByStakeholders || [])
-        .map((ref) => codeByLocalId.get(ref) || codeByName.get(ref) || ref)
-        .filter(Boolean);
-      const uniqueCodes = Array.from(new Set(accessCodes));
+      const resolved = resolvePersonaAccess(k);
+      const accessByCode = new Map<string, KnowledgePersonaAccess>();
+      for (const row of resolved) {
+        const personaCode = codeByLocalId.get(row.personaCode) || codeByName.get(row.personaCode) || row.personaCode;
+        if (!personaCode) continue;
+        accessByCode.set(personaCode, {
+          personaCode,
+          accessType: row.accessType,
+          isHidden: row.isHidden,
+        });
+      }
+      const accessList = Array.from(accessByCode.values()).map((row) => ({
+        personaCode: row.personaCode,
+        accessType: knowledgeAccessTypeToApi(row.accessType),
+        isHidden: row.isHidden,
+      }));
       return {
         code: k.code || slugCode("K", k.title, index),
         title: k.title,
         content: k.content,
         category: categoryToApi(k.category),
-        importance: k.confidentiality === "Tuyệt mật" ? 3 : 2,
-        accessList: uniqueCodes.map((personaCode) => ({
-          personaCode,
-          accessType: 0,
-          isHidden: k.confidentiality === "Tuyệt mật",
-        })),
+        importance: accessList.some((a) => a.isHidden) || k.confidentiality === "Tuyệt mật" ? 3 : 2,
+        accessList,
       };
     });
 
@@ -674,25 +783,59 @@ export function AuthoringTab({
 
   const handleCreateScenario = async () => {
     if (!newScenForm.title.trim() || !newScenForm.code.trim()) {
-      alert("Cần điền Mã kịch bản và Tên kịch bản.");
+      toast.alert("Cần điền Mã kịch bản và Tên kịch bản.");
       setActiveSubTab("blueprint");
       return;
     }
     if (!blueprint.businessContext.trim() || !blueprint.businessProblem.trim() || !blueprint.businessObjectives.trim()) {
-      alert("Cần điền đủ Bối cảnh, Vấn đề và Mục tiêu trước khi tạo.");
+      toast.alert("Cần điền đủ Bối cảnh, Vấn đề và Mục tiêu trước khi tạo.");
       setActiveSubTab("blueprint");
       return;
     }
     if (!sprintsAreValid(sprints)) {
-      alert("Cần ít nhất 1 sprint; mỗi sprint phải có nhiệm vụ và thời hạn (ngày/tuần) trước khi tạo.");
+      toast.alert("Cần ít nhất 1 sprint; mỗi sprint phải có nhiệm vụ và thời hạn (ngày/tuần) trước khi tạo.");
+      setActiveSubTab("blueprint");
+      return;
+    }
+
+    if (selectedIndustryId === "") {
+      toast.alert("Cần chọn ngành trước khi tạo kịch bản.");
+      setActiveSubTab("blueprint");
+      return;
+    }
+    if (appMode === "existing" && selectedApplicationId === "") {
+      toast.alert("Ngành này chưa có ứng dụng. Hãy tạo ứng dụng mới.");
+      setAppMode("new");
+      setActiveSubTab("blueprint");
+      return;
+    }
+    if (appMode === "new" && (!newAppForm.code.trim() || !newAppForm.name.trim())) {
+      toast.alert("Cần điền mã và tên ứng dụng mới.");
       setActiveSubTab("blueprint");
       return;
     }
 
     setCreatingScenario(true);
     try {
+      let applicationId = Number(selectedApplicationId);
+      if (appMode === "new") {
+        const createdApp = await catalogService.createApplication({
+          industryId: Number(selectedIndustryId),
+          code: newAppForm.code.trim().toUpperCase(),
+          name: newAppForm.name.trim(),
+          description: null,
+          status: "Active",
+          displayOrder: appsInIndustry.length + 1,
+        });
+        applicationId = createdApp.id;
+        setCatalogApps((prev) => [...prev, createdApp]);
+        setSelectedApplicationId(createdApp.id);
+        setAppMode("existing");
+        setNewAppForm({ code: "", name: "" });
+      }
+
       const created = await scenarioAuthoringService.createScenario({
-        applicationId: applicationIdForDomain(newScenForm.domain),
+        applicationId,
         code: newScenForm.code.toUpperCase(),
         title: newScenForm.title.trim(),
         description: blueprint.businessProblem.trim() || newScenForm.title.trim(),
@@ -763,11 +906,13 @@ export function AuthoringTab({
       setIsCreatingNew(false);
       setSelectedScenarioId(newSc.scenarioId);
       setNewScenForm({ title: "", code: "", domain: "Chuỗi cung ứng" });
+      setAppMode("existing");
+      setNewAppForm({ code: "", name: "" });
       setActiveSubTab("blueprint");
-      alert("Đã tạo kịch bản nháp. Tiếp tục thêm Personas / Knowledge / Events rồi lưu định nghĩa.");
+      toast.alert("Đã tạo kịch bản nháp. Tiếp tục thêm Personas / Knowledge / Events rồi lưu định nghĩa.");
       setWorkspaceSection("list");
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Không tạo được kịch bản trên máy chủ.");
+      toast.alert(err instanceof Error ? err.message : "Không tạo được kịch bản trên máy chủ.");
     } finally {
       setCreatingScenario(false);
     }
@@ -775,19 +920,19 @@ export function AuthoringTab({
 
   const handleSaveDefinition = async () => {
     if (!activeDbId) {
-      alert("Chưa xác định được versionId của kịch bản.");
+      toast.alert("Chưa xác định được versionId của kịch bản.");
       return;
     }
     if (readOnly) {
-      alert("Kịch bản đang chờ duyệt hoặc đã ban hành nên không thể sửa.");
+      toast.alert("Kịch bản đang chờ duyệt hoặc đã ban hành nên không thể sửa.");
       return;
     }
     if (!blueprint.businessContext.trim() || !blueprint.businessProblem.trim() || !blueprint.businessObjectives.trim()) {
-      alert("Cần điền đủ Bối cảnh, Vấn đề và Mục tiêu trước khi lưu.");
+      toast.alert("Cần điền đủ Bối cảnh, Vấn đề và Mục tiêu trước khi lưu.");
       return;
     }
     if (!sprintsAreValid(sprints)) {
-      alert("Cần ít nhất 1 sprint; mỗi sprint phải có nhiệm vụ và thời hạn (ngày/tuần) trước khi lưu.");
+      toast.alert("Cần ít nhất 1 sprint; mỗi sprint phải có nhiệm vụ và thời hạn (ngày/tuần) trước khi lưu.");
       return;
     }
 
@@ -795,9 +940,9 @@ export function AuthoringTab({
     try {
       const saved = await scenarioAuthoringService.updateDefinition(activeDbId, buildSavePayload());
       applyDefinitionToUi(saved);
-      alert("Đã lưu định nghĩa kịch bản (blueprint + personas + knowledge + events) lên máy chủ.");
+      toast.alert("Đã lưu định nghĩa kịch bản (blueprint + personas + knowledge + events) lên máy chủ.");
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Không lưu được định nghĩa kịch bản.");
+      toast.alert(err instanceof Error ? err.message : "Không lưu được định nghĩa kịch bản.");
     } finally {
       setSavingDefinition(false);
     }
@@ -813,54 +958,62 @@ export function AuthoringTab({
       await scenarioAuthoringService.submitForReview(activeDbId);
       onSubmitForReview(scId);
       onUpdateScenario?.(scId, { status: "Chờ duyệt" });
-      alert("Đã gửi kịch bản cho Expert duyệt.");
+      toast.alert("Đã gửi kịch bản cho Expert duyệt.");
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Không gửi được yêu cầu duyệt.");
+      toast.alert(err instanceof Error ? err.message : "Không gửi được yêu cầu duyệt.");
     }
   };
 
-  const handleCreateVersion = async () => {
-    if (!currentScenario || !activeDbId) {
-      alert("Chưa xác định được kịch bản hiện tại.");
+  const handleCreateVersion = async (scenario: ScenarioVersion) => {
+    const versionId = parseInt(String(scenario.id || "").replace(/\D+/g, ""), 10) || 0;
+    if (!versionId || creatingVersionFor) {
+      if (!versionId) toast.alert("Chưa xác định được kịch bản.");
       return;
     }
+    setCreatingVersionFor(scenario.scenarioId);
     try {
-      const def = await scenarioAuthoringService.getDefinition(activeDbId);
+      const def = await scenarioAuthoringService.getDefinition(versionId);
       const created = await scenarioAuthoringService.createVersion(
         def.scenarioId,
         true,
         def.summary || undefined
       );
-      onUpdateScenario?.(currentScenario.scenarioId, {
+      onUpdateScenario?.(scenario.scenarioId, {
         id: `SCV-${created.id}`,
         versionNumber: `v${created.versionNo}.0`,
         status: "Bản nháp",
         reviewComment: undefined,
-        summary: created.summary || def.summary || currentScenario.summary,
+        summary: created.summary || def.summary || scenario.summary,
       });
-      setSelectedScenarioId(currentScenario.scenarioId);
+      setWorkspaceSection("editor");
+      setIsCreatingNew(false);
+      setSelectedScenarioId(scenario.scenarioId);
       const fresh = await scenarioAuthoringService.getDefinition(created.id);
       applyDefinitionToUi(fresh);
       setActiveSubTab("blueprint");
-      alert(
+      document.getElementById("app-main-scroll")?.scrollTo({ top: 0, behavior: "smooth" });
+      toast.alert(
         `Đã tạo version mới v${created.versionNo}. Bạn có thể sửa blueprint, knowledge, rules, events rồi bấm Lưu định nghĩa. Nếu không muốn giữ bản này, dùng «Xóa bản nháp».`
       );
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Không tạo được version mới.");
+      toast.alert(err instanceof Error ? err.message : "Không tạo được version mới.");
+    } finally {
+      setCreatingVersionFor(null);
     }
   };
 
   const handleDiscardDraft = async () => {
     if (!currentScenario || !activeDbId) {
-      alert("Chưa xác định được bản nháp hiện tại.");
+      toast.alert("Chưa xác định được bản nháp hiện tại.");
       return;
     }
     if (currentScenario.status !== "Bản nháp" && currentScenario.status !== "Từ chối") {
-      alert("Chỉ xóa được bản nháp hoặc bản bị từ chối.");
+      toast.alert("Chỉ xóa được bản nháp hoặc bản bị từ chối.");
       return;
     }
-    const ok = window.confirm(
-      `Xóa bản ${currentScenario.versionNumber}? Thao tác này không hoàn tác. Nếu còn version đã ban hành, hệ thống sẽ quay về bản đó.`
+    const ok = await systemConfirm(
+      `Xóa bản ${currentScenario.versionNumber}? Thao tác này không hoàn tác. Nếu còn version đã ban hành, hệ thống sẽ quay về bản đó.`,
+      { title: "Xóa bản nháp", confirmLabel: "Xóa", tone: "error" }
     );
     if (!ok) return;
 
@@ -875,7 +1028,7 @@ export function AuthoringTab({
         setSprints(emptySprintPlans());
         setBusinessRules([]);
         setWorkspaceSection("list");
-        alert("Đã xóa bản nháp (và kịch bản vì không còn version nào).");
+        toast.alert("Đã xóa bản nháp (và kịch bản vì không còn version nào).");
         return;
       }
 
@@ -889,12 +1042,12 @@ export function AuthoringTab({
       });
       applyDefinitionToUi(fallback);
       setActiveSubTab("blueprint");
-      alert(
+      toast.alert(
         `Đã xóa bản nháp. Đang mở lại version v${result.fallbackVersionNo ?? fallback.versionNo}.`
       );
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Không xóa được bản nháp.";
-      alert(
+      toast.alert(
         msg.includes("Đã xảy ra lỗi máy chủ") || /not found|404/i.test(msg)
           ? "Không xóa được bản nháp. Hãy restart API (endpoint xóa bản nháp mới) rồi thử lại.\n\n" + msg
           : msg
@@ -913,7 +1066,6 @@ export function AuthoringTab({
     setPersonaForm({
       name: p.name,
       role: p.role,
-      department: p.department,
       businessGoal: p.businessGoal,
       authority: p.authority,
       knowledgeBoundary: p.knowledgeBoundary,
@@ -942,7 +1094,7 @@ export function AuthoringTab({
         ...existing,
         name: personaForm.name.trim(),
         role: personaForm.role.trim(),
-        department: personaForm.department.trim(),
+        department: "",
         businessGoal: personaForm.businessGoal.trim(),
         authority: personaForm.authority.trim(),
         knowledgeBoundary: personaForm.knowledgeBoundary.trim(),
@@ -959,7 +1111,7 @@ export function AuthoringTab({
         scenarioId: currentScenario.scenarioId,
         name: personaForm.name.trim(),
         role: personaForm.role.trim(),
-        department: personaForm.department.trim(),
+        department: "",
         businessGoal: personaForm.businessGoal.trim(),
         authority: personaForm.authority.trim(),
         knowledgeBoundary: personaForm.knowledgeBoundary.trim(),
@@ -975,14 +1127,7 @@ export function AuthoringTab({
 
   const openCreateKnowledge = () => {
     setEditingKnowledgeId(null);
-    setNewKnoForm({
-      code: "",
-      title: "",
-      category: "Quy tắc nghiệp vụ",
-      content: "",
-      confidentiality: "Nội bộ",
-      personaCodes: [],
-    });
+    setNewKnoForm(emptyKnowledgeForm());
     setShowNewKnowledgeModal(true);
   };
 
@@ -994,18 +1139,61 @@ export function AuthoringTab({
       category: k.category,
       content: k.content,
       confidentiality: k.confidentiality,
-      personaCodes: [...k.knownByStakeholders],
+      personaAccess: resolvePersonaAccess(k).map((a) => ({ ...a })),
     });
     setShowNewKnowledgeModal(true);
+  };
+
+  const toggleKnowledgePersona = (personaCode: string, checked: boolean) => {
+    setNewKnoForm((prev) => {
+      if (!checked) {
+        return {
+          ...prev,
+          personaAccess: prev.personaAccess.filter((a) => a.personaCode !== personaCode),
+        };
+      }
+      if (prev.personaAccess.some((a) => a.personaCode === personaCode)) return prev;
+      return {
+        ...prev,
+        personaAccess: [
+          ...prev.personaAccess,
+          {
+            personaCode,
+            accessType: "Knows" as const,
+            isHidden: prev.confidentiality === "Tuyệt mật",
+          },
+        ],
+      };
+    });
+  };
+
+  const updateKnowledgePersonaAccess = (
+    personaCode: string,
+    patch: Partial<Pick<KnowledgePersonaAccess, "accessType" | "isHidden">>
+  ) => {
+    setNewKnoForm((prev) => ({
+      ...prev,
+      personaAccess: prev.personaAccess.map((a) =>
+        a.personaCode === personaCode ? { ...a, ...patch } : a
+      ),
+    }));
   };
 
   const handleCreateKnowledge = (e: React.FormEvent) => {
     e.preventDefault();
     if (!currentScenario || !newKnoForm.title.trim() || !newKnoForm.content.trim()) return;
-    if (newKnoForm.personaCodes.length === 0) {
-      alert("Chọn ít nhất một persona được biết knowledge này (bắt buộc để gửi Expert duyệt).");
+    if (newKnoForm.personaAccess.length === 0) {
+      toast.alert("Chọn ít nhất một persona được biết knowledge này (bắt buộc để gửi Expert duyệt).");
       return;
     }
+    const personaAccess = newKnoForm.personaAccess.map((a) => ({ ...a }));
+    const knownByStakeholders = personaAccess.map((a) => a.personaCode);
+    const confidentiality: AgentKnowledgeItem["confidentiality"] = personaAccess.some((a) => a.isHidden)
+      ? "Tuyệt mật"
+      : newKnoForm.confidentiality === "Công khai"
+        ? "Công khai"
+        : "Nội bộ";
+
     if (editingKnowledgeId) {
       const existing = scenarioKnowledge.find((k) => k.id === editingKnowledgeId);
       if (!existing) return;
@@ -1015,8 +1203,9 @@ export function AuthoringTab({
         title: newKnoForm.title.trim(),
         category: newKnoForm.category,
         content: normalizeMultilineText(newKnoForm.content.trim()),
-        confidentiality: newKnoForm.confidentiality,
-        knownByStakeholders: newKnoForm.personaCodes,
+        confidentiality,
+        knownByStakeholders,
+        personaAccess,
       });
     } else {
       const newK: AgentKnowledgeItem = {
@@ -1026,21 +1215,15 @@ export function AuthoringTab({
         title: newKnoForm.title.trim(),
         category: newKnoForm.category,
         content: normalizeMultilineText(newKnoForm.content.trim()),
-        confidentiality: newKnoForm.confidentiality,
-        knownByStakeholders: newKnoForm.personaCodes,
+        confidentiality,
+        knownByStakeholders,
+        personaAccess,
       };
       onAddKnowledge(newK);
     }
     setShowNewKnowledgeModal(false);
     setEditingKnowledgeId(null);
-    setNewKnoForm({
-      code: "",
-      title: "",
-      category: "Quy tắc nghiệp vụ",
-      content: "",
-      confidentiality: "Nội bộ",
-      personaCodes: [],
-    });
+    setNewKnoForm(emptyKnowledgeForm());
   };
 
   const openCreateRule = () => {
@@ -1152,58 +1335,39 @@ export function AuthoringTab({
 
   return (
     <div className="space-y-6">
-      <div className="reveal-up flex flex-wrap gap-2 rounded-2xl border border-brass/25 bg-gradient-to-r from-[#fbf6ec] via-white to-white p-2 shadow-[0_8px_24px_rgba(183,121,31,0.06)]">
-        <button
-          type="button"
-          onClick={openListSection}
-          className={classNames(
-            "rounded-xl px-4 py-2.5 text-xs font-bold transition",
-            workspaceSection === "list"
-              ? "bg-brass text-navy shadow-sm"
-              : "text-slate hover:bg-[#fbf6ec]"
-          )}
-        >
-          <span className="inline-flex items-center gap-1.5">
-            <Layers3 size={14} /> Danh sách kịch bản
-          </span>
-        </button>
-        <button
-          type="button"
-          onClick={beginCreateScenario}
-          className={classNames(
-            "rounded-xl px-4 py-2.5 text-xs font-bold transition",
-            workspaceSection === "create"
-              ? "bg-brass text-navy shadow-sm"
-              : "text-slate hover:bg-[#fbf6ec]"
-          )}
-        >
-          <span className="inline-flex items-center gap-1.5">
+      {isListPage && (
+        <div className="reveal-up flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex flex-wrap gap-2">
+            {(["all", "Bán lẻ", "Chuỗi cung ứng", "Tài chính"] as const).map((domain) => (
+              <button
+                key={domain}
+                onClick={() => setDomainFilter(domain)}
+                className={classNames(
+                  "rounded-xl border px-3 py-1.5 text-xs font-bold",
+                  domainFilter === domain
+                    ? "border-brass bg-brass text-navy"
+                    : "border-brass/20 bg-white text-slate hover:bg-[#fbf6ec]"
+                )}
+              >
+                {domain === "all" ? "Tất cả ngành" : domain}
+              </button>
+            ))}
+          </div>
+          <Button type="button" size="sm" onClick={beginCreateScenario} className="gap-1.5 text-xs">
             <Plus size={14} /> Tạo kịch bản mới
-          </span>
-        </button>
-      </div>
-
-      {!isCreatePage && (
-        <div className="reveal-up flex flex-wrap gap-2">
-          {(["all", "Bán lẻ", "Chuỗi cung ứng", "Tài chính"] as const).map((domain) => (
-            <button
-              key={domain}
-              onClick={() => setDomainFilter(domain)}
-              className={classNames(
-                "rounded-xl border px-3 py-1.5 text-xs font-bold",
-                domainFilter === domain
-                  ? "border-brass bg-brass text-navy"
-                  : "border-brass/20 bg-white text-slate hover:bg-[#fbf6ec]"
-              )}
-            >
-              {domain === "all" ? "Tất cả ngành" : domain}
-            </button>
-          ))}
+          </Button>
         </div>
       )}
 
       {isCreatePage && (
         <div className="reveal-up rounded-2xl border border-dashed border-brass/40 bg-[#fbf6ec] p-4">
+          <button
+            type="button"
+            onClick={openListSection}
+            className="mb-3 inline-flex items-center gap-1.5 text-xs font-bold text-sky-800 hover:text-sky-950"
+          >
+            <ArrowLeft size={14} /> Quay lại danh sách kịch bản
+          </button>
           <p className="text-sm font-bold text-navy">
             {newScenForm.title.trim() || "Kịch bản mới (chưa lưu)"}
           </p>
@@ -1213,11 +1377,11 @@ export function AuthoringTab({
         </div>
       )}
 
-      {!isCreatePage && (
+      {isListPage && (
         <div className="reveal-up reveal-delay-1 space-y-5">
           <section className="space-y-2">
             <h3 className="text-xs font-bold uppercase tracking-wide text-navy">
-              Kịch bản của tôi ({myScenarios.length})
+              {listMode === "admin" ? "Kịch bản" : "Kịch bản của tôi"} ({myScenarios.length})
             </h3>
             {myScenarios.length === 0 ? (
               <p className="rounded-xl border border-dashed border-slate/25 bg-white px-3 py-4 text-xs text-slate">
@@ -1225,37 +1389,60 @@ export function AuthoringTab({
               </p>
             ) : (
               <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
-                {myScenarios.map((sc) => (
-                  <button
-                    key={sc.id}
-                    type="button"
-                    onClick={() => selectExistingScenario(sc.scenarioId)}
-                    className={classNames(
-                      "instructor-kpi-card rounded-2xl border p-4 text-left",
-                      currentScenario?.scenarioId === sc.scenarioId
-                        ? "border-brass/50 bg-[#fbf6ec] shadow-sm ring-2 ring-brass/20"
-                        : "border-brass/15 bg-white hover:border-brass/40 hover:bg-[#fbf6ec]/50"
-                    )}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-mono text-[10px] font-bold text-brass">
-                        {sc.scenarioId}
-                      </span>
-                      <Badge tone={statusTone(sc.status)}>{sc.status}</Badge>
+                {myScenarios.map((sc) => {
+                  const canCreateVersion = sc.status === "Đã ban hành";
+                  const creating = creatingVersionFor === sc.scenarioId;
+                  return (
+                    <div
+                      key={sc.id}
+                      className={classNames(
+                        "instructor-kpi-card rounded-2xl border p-4 text-left",
+                        currentScenario?.scenarioId === sc.scenarioId
+                          ? "border-brass/50 bg-[#fbf6ec] shadow-sm ring-2 ring-brass/20"
+                          : "border-brass/15 bg-white hover:border-brass/40 hover:bg-[#fbf6ec]/50"
+                      )}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => selectExistingScenario(sc.scenarioId)}
+                        className="w-full text-left"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-mono text-[10px] font-bold text-brass">
+                            {sc.scenarioId}
+                          </span>
+                          <Badge tone={statusTone(sc.status)}>{sc.status}</Badge>
+                        </div>
+                        <p className="mt-2 line-clamp-2 text-sm font-bold text-navy">
+                          {sc.scenarioTitle}
+                        </p>
+                        <p className="mt-1 text-[11px] text-slate">
+                          {sc.domain} · {sc.versionNumber} · {sc.stakeholdersCount} persona
+                        </p>
+                      </button>
+                      {canCreateVersion && (
+                        <div className="mt-3 flex justify-end">
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            disabled={creating || creatingVersionFor != null}
+                            onClick={() => void handleCreateVersion(sc)}
+                            className="gap-1.5 text-xs"
+                          >
+                            <Copy size={14} />
+                            {creating ? "Đang tạo..." : "Tạo version mới"}
+                          </Button>
+                        </div>
+                      )}
                     </div>
-                    <p className="mt-2 line-clamp-2 text-sm font-bold text-navy">
-                      {sc.scenarioTitle}
-                    </p>
-                    <p className="mt-1 text-[11px] text-slate">
-                      {sc.domain} · {sc.versionNumber} · {sc.stakeholdersCount} persona
-                    </p>
-                  </button>
-                ))}
+                  );
+                })}
               </div>
             )}
           </section>
 
-          <section className="space-y-2">
+          {listMode !== "admin" && <section className="space-y-2">
             <h3 className="text-xs font-bold uppercase tracking-wide text-navy">
               Thư viện hệ thống ({libraryScenarios.length})
             </h3>
@@ -1293,13 +1480,22 @@ export function AuthoringTab({
                 ))}
               </div>
             )}
-          </section>
+          </section>}
         </div>
       )}
 
-      {currentScenario && (
+      {(isCreatePage || isEditorPage) && currentScenario && (
         <Card className="reveal-up reveal-delay-2 overflow-hidden border-brass/25 shadow-[0_8px_24px_rgba(183,121,31,0.06)]">
           <div className="border-b border-brass/15 bg-gradient-to-r from-[#fbf6ec] to-white p-5">
+            {isEditorPage && (
+              <button
+                type="button"
+                onClick={openListSection}
+                className="mb-3 inline-flex items-center gap-1.5 text-xs font-bold text-sky-800 hover:text-sky-950"
+              >
+                <ArrowLeft size={14} /> Quay lại danh sách kịch bản
+              </button>
+            )}
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -1342,16 +1538,6 @@ export function AuthoringTab({
                         className="gap-1.5 text-xs text-[#a03d3d] border-red-200"
                       >
                         <Trash2 size={14} /> Xóa bản nháp
-                      </Button>
-                    )}
-                    {currentScenario.status === "Đã ban hành" && (
-                      <Button
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => void handleCreateVersion()}
-                        className="gap-1.5 text-xs"
-                      >
-                        <Copy size={14} /> Tạo Version mới
                       </Button>
                     )}
                     <Button
@@ -1401,7 +1587,6 @@ export function AuthoringTab({
                 { id: "rules", label: `4. Business rules (${businessRules.length})` },
                 { id: "events", label: `5. Events (${scenarioEvents.length})` },
                 { id: "rubrics", label: "6. Rubrics" },
-                { id: "templates", label: "7. Templates" },
               ].map((tab) => (
                 <button
                   key={tab.id}
@@ -1422,10 +1607,11 @@ export function AuthoringTab({
           {activeSubTab === "blueprint" && (
             <div className="space-y-4 p-6">
               <p className="text-xs text-slate">
-                Nhập lộ trình theo từng sprint. Mẫu deliverable gắn ở tab Templates (tuỳ chọn, không bắt buộc đủ bộ).
+                Nhập lộ trình theo từng sprint. Gắn mẫu deliverable ngay trên từng sprint (tuỳ chọn, không bắt buộc đủ
+                bộ).
               </p>
               {isCreatingNew && (
-                <div className="grid gap-4 rounded-2xl border border-dashed border-[#2f638c]/40 bg-[#f4f8fb] p-4 lg:grid-cols-3">
+                <div className="grid gap-4 rounded-2xl border border-dashed border-[#2f638c]/40 bg-[#f4f8fb] p-4 lg:grid-cols-2">
                   <label className="block text-xs font-bold text-navy">
                     Mã kịch bản
                     <input
@@ -1437,20 +1623,6 @@ export function AuthoringTab({
                     />
                   </label>
                   <label className="block text-xs font-bold text-navy">
-                    Ngành
-                    <select
-                      className={`${fieldClass} mt-1 font-normal`}
-                      value={newScenForm.domain}
-                      onChange={(e) =>
-                        setNewScenForm({ ...newScenForm, domain: e.target.value as ScenarioVersion["domain"] })
-                      }
-                    >
-                      <option value="Bán lẻ">Bán lẻ (LMS_PROMO)</option>
-                      <option value="Chuỗi cung ứng">Chuỗi cung ứng (WMS_COLD)</option>
-                      <option value="Tài chính">Tài chính (DIGITAL_LOS)</option>
-                    </select>
-                  </label>
-                  <label className="block text-xs font-bold text-navy lg:col-span-1">
                     Tên kịch bản
                     <input
                       required
@@ -1460,16 +1632,93 @@ export function AuthoringTab({
                       placeholder="Tên kịch bản mô phỏng"
                     />
                   </label>
+                  <label className="block text-xs font-bold text-navy">
+                    Ngành
+                    <select
+                      className={`${fieldClass} mt-1 font-normal`}
+                      value={selectedIndustryId}
+                      onChange={(e) => setSelectedIndustryId(e.target.value ? Number(e.target.value) : "")}
+                    >
+                      {catalogIndustries.length === 0 ? <option value="">Đang tải ngành...</option> : null}
+                      {catalogIndustries.map((industry) => (
+                        <option key={industry.id} value={industry.id}>
+                          {industry.name} ({industry.code})
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <div className="block text-xs font-bold text-navy lg:col-span-2">
+                    Ứng dụng
+                    <div className="mt-1 grid grid-cols-2 gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setAppMode("existing")}
+                        className={classNames(
+                          "rounded-xl border px-3 py-2 text-xs font-bold",
+                          appMode === "existing"
+                            ? "border-navy bg-navy text-white"
+                            : "border-[#d9e4ec] bg-white text-slate"
+                        )}
+                      >
+                        Chọn có sẵn
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAppMode("new")}
+                        className={classNames(
+                          "rounded-xl border px-3 py-2 text-xs font-bold",
+                          appMode === "new"
+                            ? "border-navy bg-navy text-white"
+                            : "border-[#d9e4ec] bg-white text-slate"
+                        )}
+                      >
+                        Tạo ứng dụng mới
+                      </button>
+                    </div>
+                    {appMode === "existing" ? (
+                      <select
+                        className={`${fieldClass} mt-2 font-normal`}
+                        value={selectedApplicationId}
+                        onChange={(e) => setSelectedApplicationId(e.target.value ? Number(e.target.value) : "")}
+                      >
+                        {appsInIndustry.length === 0 ? (
+                          <option value="">Ngành này chưa có ứng dụng</option>
+                        ) : null}
+                        {appsInIndustry.map((app) => (
+                          <option key={app.id} value={app.id}>
+                            {app.name} ({app.code})
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <div className="mt-2 grid gap-2 sm:grid-cols-2">
+                        <input
+                          className={`${fieldClass} font-normal`}
+                          value={newAppForm.code}
+                          onChange={(e) => setNewAppForm({ ...newAppForm, code: e.target.value })}
+                          placeholder="Mã ứng dụng, VD: WMS_NEW"
+                        />
+                        <input
+                          className={`${fieldClass} font-normal`}
+                          value={newAppForm.name}
+                          onChange={(e) => setNewAppForm({ ...newAppForm, name: e.target.value })}
+                          placeholder="Tên ứng dụng"
+                        />
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
               <div className="grid gap-4 lg:grid-cols-2">
                 <label className="block text-xs font-bold text-navy">
                   Tóm tắt
-                  <input
+                  <AutoResizeTextarea
                     disabled={readOnly}
-                    className={`${fieldClass} mt-1 font-normal`}
+                    rows={2}
+                    className={`${fieldClass} mt-1 break-words font-normal`}
                     value={blueprint.summary}
                     onChange={(e) => setBlueprint({ ...blueprint, summary: e.target.value })}
+                    placeholder="Mô tả ngắn mục tiêu / phạm vi kịch bản"
                   />
                 </label>
                 <label className="block text-xs font-bold text-navy">
@@ -1538,7 +1787,7 @@ export function AuthoringTab({
                     <h3 className="text-xs font-bold text-navy">Lộ trình sprint</h3>
                     <p className="text-[11px] text-slate">
                       Thời hạn = số ngày/tuần: Sprint 1 từ lúc bắt đầu mô phỏng; sprint sau từ khi sprint
-                      trước kết thúc.
+                      trước kết thúc. Gắn template deliverable ngay trên từng sprint.
                     </p>
                   </div>
                   {!readOnly && (
@@ -1675,6 +1924,14 @@ export function AuthoringTab({
                           }
                         />
                       </label>
+                      <SprintTemplateAttach
+                        sprint={sprint}
+                        readOnly={readOnly}
+                        compact
+                        onChange={(next) =>
+                          syncSprints(sprints.map((s, i) => (i === idx ? next : s)))
+                        }
+                      />
                     </div>
                   ))}
                 </div>
@@ -1742,9 +1999,7 @@ export function AuthoringTab({
                     title={p.name}
                     meta={
                       <>
-                        <span className="font-semibold text-[#2f638c]">
-                          {p.role} · {p.department || "—"}
-                        </span>
+                        <span className="font-semibold text-[#2f638c]">{p.role}</span>
                         <span className="ml-2 font-mono text-[10px]">{p.code || p.id}</span>
                       </>
                     }
@@ -1819,7 +2074,9 @@ export function AuthoringTab({
               <div className="flex items-center justify-between gap-3">
                 <div>
                   <h3 className="text-sm font-bold text-navy">Knowledge items</h3>
-                  <p className="text-xs text-slate">Gắn access tới persona bằng mã code.</p>
+                  <p className="text-xs text-slate">
+                    Gắn persona kèm mức nhận biết: Knows / Partial / DoesNotKnow (và cờ ẩn elicit).
+                  </p>
                 </div>
                 <Button
                   size="sm"
@@ -1839,8 +2096,7 @@ export function AuthoringTab({
                       <>
                         <span className="font-mono text-[10px] font-bold text-[#2f638c]">{k.code}</span>
                         <span className="mx-1.5 text-slate/40">·</span>
-                        {k.category} · {k.confidentiality} · personas:{" "}
-                        {k.knownByStakeholders.join(", ") || "—"}
+                        {k.category} · {k.confidentiality} · {formatPersonaAccessMeta(k)}
                       </>
                     }
                     actions={
@@ -2002,15 +2258,6 @@ export function AuthoringTab({
               <AuthoringRubricsManager scenarioVersionId={activeDbId || undefined} />
             </div>
           )}
-          {activeSubTab === "templates" && (
-            <div className="p-6">
-              <AuthoringTemplatesManager
-                sprints={sprints}
-                onChangeSprints={syncSprints}
-                readOnly={readOnly}
-              />
-            </div>
-          )}
         </Card>
       )}
 
@@ -2049,15 +2296,6 @@ export function AuthoringTab({
                   />
                 </label>
               </div>
-              <label className="block text-xs font-bold text-navy">
-                Phòng ban
-                <input
-                  placeholder="VD: Vận hành"
-                  className={`${fieldClass} mt-1 font-normal`}
-                  value={personaForm.department}
-                  onChange={(e) => setPersonaForm({ ...personaForm, department: e.target.value })}
-                />
-              </label>
               <label className="block text-xs font-bold text-navy">
                 Mục tiêu (Goals)
                 <AutoResizeTextarea
@@ -2194,12 +2432,17 @@ export function AuthoringTab({
                 <select
                   className={fieldClass}
                   value={newKnoForm.confidentiality}
-                  onChange={(e) =>
-                    setNewKnoForm({
-                      ...newKnoForm,
-                      confidentiality: e.target.value as AgentKnowledgeItem["confidentiality"],
-                    })
-                  }
+                  onChange={(e) => {
+                    const confidentiality = e.target.value as AgentKnowledgeItem["confidentiality"];
+                    setNewKnoForm((prev) => ({
+                      ...prev,
+                      confidentiality,
+                      personaAccess:
+                        confidentiality === "Tuyệt mật"
+                          ? prev.personaAccess.map((a) => ({ ...a, isHidden: true }))
+                          : prev.personaAccess,
+                    }));
+                  }}
                 >
                   <option value="Nội bộ">Nội bộ</option>
                   <option value="Tuyệt mật">Tuyệt mật</option>
@@ -2207,27 +2450,59 @@ export function AuthoringTab({
                 </select>
               </div>
               <div className="rounded-xl border border-[#d9e4ec] p-3">
-                <p className="mb-2 text-xs font-bold text-navy">Persona được biết knowledge này</p>
-                <div className="space-y-1.5">
+                <p className="mb-1 text-xs font-bold text-navy">Persona & mức nhận biết knowledge</p>
+                <p className="mb-2 text-[11px] text-slate">
+                  Tick persona → chọn Knows/Partial. Bật “Ẩn” nếu chỉ tiết lộ khi learner elicit đúng.
+                </p>
+                <div className="space-y-2">
                   {scenarioPersonas.map((p) => {
                     const code = p.code || p.id;
-                    const checked = newKnoForm.personaCodes.includes(code);
+                    const access = newKnoForm.personaAccess.find((a) => a.personaCode === code);
+                    const checked = !!access;
                     return (
-                      <label key={p.id} className="flex items-center gap-2 text-xs text-navy">
-                        <input
-                          type="checkbox"
-                          checked={checked}
-                          onChange={(e) => {
-                            setNewKnoForm({
-                              ...newKnoForm,
-                              personaCodes: e.target.checked
-                                ? [...newKnoForm.personaCodes, code]
-                                : newKnoForm.personaCodes.filter((c) => c !== code),
-                            });
-                          }}
-                        />
-                        {p.name} ({code})
-                      </label>
+                      <div
+                        key={p.id}
+                        className="rounded-lg border border-[#e8eef3] bg-[#f8fafc] px-2.5 py-2"
+                      >
+                        <label className="flex items-center gap-2 text-xs font-semibold text-navy">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={(e) => toggleKnowledgePersona(code, e.target.checked)}
+                          />
+                          {p.name}{" "}
+                          <span className="font-mono text-[10px] font-bold text-[#2f638c]">({code})</span>
+                        </label>
+                        {checked && access ? (
+                          <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-[1fr_auto]">
+                            <select
+                              className={`${fieldClass} font-normal`}
+                              value={access.accessType}
+                              onChange={(e) =>
+                                updateKnowledgePersonaAccess(code, {
+                                  accessType: e.target.value as KnowledgeAccessLevel,
+                                })
+                              }
+                            >
+                              {KNOWLEDGE_ACCESS_OPTIONS.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                </option>
+                              ))}
+                            </select>
+                            <label className="flex items-center gap-1.5 text-[11px] font-semibold text-navy">
+                              <input
+                                type="checkbox"
+                                checked={access.isHidden}
+                                onChange={(e) =>
+                                  updateKnowledgePersonaAccess(code, { isHidden: e.target.checked })
+                                }
+                              />
+                              Ẩn (cần elicit)
+                            </label>
+                          </div>
+                        ) : null}
+                      </div>
                     );
                   })}
                   {scenarioPersonas.length === 0 && (
@@ -2389,11 +2664,11 @@ export function AuthoringTab({
         document.body
       )}
 
-      {!currentScenario && (
+      {(isCreatePage || isEditorPage) && !currentScenario && (
         <Card className="border-[#d9e4ec] p-8 text-center">
           <Layers3 className="mx-auto text-slate" />
           <p className="mt-2 text-sm font-bold text-navy">Chưa có kịch bản nào</p>
-          <p className="mt-1 text-xs text-slate">Chọn tab “Tạo kịch bản mới” ở trên để bắt đầu soạn.</p>
+          <p className="mt-1 text-xs text-slate">Bấm “Tạo kịch bản mới” trên danh sách để bắt đầu soạn.</p>
         </Card>
       )}
     </div>

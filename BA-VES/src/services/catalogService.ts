@@ -59,16 +59,62 @@ export interface ScenarioContextDto {
   isFreeAccess?: boolean;
 }
 
+export type CatalogStatus = "Active" | "Inactive" | "Archived";
+
+export interface UpsertIndustryPayload {
+  code: string;
+  name: string;
+  description?: string | null;
+  status: CatalogStatus;
+  displayOrder: number;
+}
+
+export interface UpsertApplicationPayload extends UpsertIndustryPayload {
+  industryId: number;
+}
+
 export const catalogService = {
   // FE-06: Dropdown Ngành: GET /api/industries
   async getIndustries(): Promise<IndustryItem[]> {
     return apiClient.get<IndustryItem[]>("/api/industries");
   },
 
+  async getManageIndustries(): Promise<IndustryItem[]> {
+    return apiClient.get<IndustryItem[]>("/api/industries?includeInactive=true");
+  },
+
   // FE-06: Dropdown Ứng dụng: GET /api/applications?industryId={id}
   async getApplications(industryId?: number): Promise<ApplicationItem[]> {
     const query = industryId ? `?industryId=${industryId}` : "";
     return apiClient.get<ApplicationItem[]>(`/api/applications${query}`);
+  },
+
+  async getManageApplications(): Promise<ApplicationItem[]> {
+    return apiClient.get<ApplicationItem[]>("/api/applications?includeInactive=true");
+  },
+
+  async createIndustry(payload: UpsertIndustryPayload): Promise<IndustryItem> {
+    return apiClient.post<IndustryItem>("/api/industries", payload);
+  },
+
+  async updateIndustry(id: number, payload: UpsertIndustryPayload): Promise<IndustryItem> {
+    return apiClient.put<IndustryItem>(`/api/industries/${id}`, payload);
+  },
+
+  async deleteIndustry(id: number): Promise<void> {
+    await apiClient.delete(`/api/industries/${id}`);
+  },
+
+  async createApplication(payload: UpsertApplicationPayload): Promise<ApplicationItem> {
+    return apiClient.post<ApplicationItem>("/api/applications", payload);
+  },
+
+  async updateApplication(id: number, payload: UpsertApplicationPayload): Promise<ApplicationItem> {
+    return apiClient.put<ApplicationItem>(`/api/applications/${id}`, payload);
+  },
+
+  async deleteApplication(id: number): Promise<void> {
+    await apiClient.delete(`/api/applications/${id}`);
   },
 
   // FE-06: Danh sách Kịch bản: GET /api/scenarios?applicationId={id}&isPublished=true

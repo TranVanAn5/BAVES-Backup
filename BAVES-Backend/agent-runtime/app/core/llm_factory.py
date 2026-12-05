@@ -39,37 +39,83 @@ class LLMFactory:
 
         import os
 
+        # Keep under BAVES.Api AiRuntime HttpClient timeout (default 90s).
+        # Gemini free tier + large stakeholder prompts often need >25s; 504 if too short.
+        request_timeout_s = float(os.getenv("LLM_REQUEST_TIMEOUT_SECONDS", "55"))
+        max_retries = int(os.getenv("LLM_MAX_RETRIES", "0"))
+
         if provider == "OpenAI":
             from langchain_openai import ChatOpenAI
             key = api_key or os.getenv("OPENAI_API_KEY")
             return ChatOpenAI(
                 model=model or "gpt-4o-mini",
                 api_key=key,
-                temperature=temperature
+                temperature=temperature,
+                timeout=request_timeout_s,
+                max_retries=max_retries,
             )
         elif provider == "Gemini":
             from langchain_google_genai import ChatGoogleGenerativeAI
             key = api_key or os.getenv("GEMINI_API_KEY")
-            # Tự động ánh xạ các model cũ hoặc đã bị khai tử sang model 2.5 Flash ổn định
-            target_model = model or "gemini-2.5-flash"
-            if target_model in ["gemini-1.5-flash", "gemini-1.5-pro", "gemini-2.0-flash"]:
-                target_model = "gemini-2.5-flash"
+            # Prefer Flash-Lite: free tier ~500 RPD vs ~20 RPD on many non-lite Flash ids.
+            default_gemini = os.getenv("DEFAULT_AI_MODEL", "gemini-3.5-flash-lite")
+            target_model = model or default_gemini
+            if target_model in (
+                "gemini-1.5-flash",
+                "gemini-1.5-pro",
+                "gemini-2.0-flash",
+                "gemini-2.5-flash",
+                "gemini-2.5-flash-lite",
+                "gemini-flash-latest",
+                "gemini-3-flash-preview",
+                "gemini-3.5-flash",
+                "gemini-3.8-flash",
+            ):
+                target_model = default_gemini
             return ChatGoogleGenerativeAI(
                 model=target_model,
                 google_api_key=key,
-                temperature=temperature
+                temperature=temperature,
+                timeout=request_timeout_s,
+                max_retries=max_retries,
             )
         else:
             raise HTTPException(status_code=400, detail=f"Unsupported AI provider: {provider}")
 
     @staticmethod
-    def parse_json_response(res_text: str) -> dict[str, Any]:
+    def normalize_content(res_text: Any) -> str:
+        """Gemini 3.x / langchain_google_genai may return content as list of blocks, not a plain string."""
+        if res_text is None:
+            return ""
+        if isinstance(res_text, str):
+            return res_text
+        if isinstance(res_text, list):
+            parts: list[str] = []
+            for block in res_text:
+                if isinstance(block, str):
+                    parts.append(block)
+                elif isinstance(block, dict):
+                    text = block.get("text")
+                    if text:
+                        parts.append(str(text))
+                    elif block.get("type") == "text" and block.get("text"):
+                        parts.append(str(block["text"]))
+                else:
+                    text = getattr(block, "text", None)
+                    if text:
+                        parts.append(str(text))
+            return "\n".join(parts)
+        return str(res_text)
+
+    @staticmethod
+    def parse_json_response(res_text: Any) -> dict[str, Any]:
         """
         Trích xuất và tự động sửa lỗi (Auto-Repair) các lỗi cú pháp JSON phổ biến từ LLM:
         - Loại bỏ markdown fences (```json ... ```)
         - Trích xuất khối {...} nếu LLM viết thêm lời dẫn ở đầu/cuối
         - Xóa dấu phẩy thừa (trailing commas) trước } hoặc ]
         """
+        res_text = LLMFactory.normalize_content(res_text)
         if not res_text or not res_text.strip():
             raise ValueError("InvalidOutput: Empty JSON response from LLM")
 

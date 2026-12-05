@@ -176,8 +176,25 @@ BEGIN
           SELECT 1 FROM [assessment].[RubricCriteria] rc
           WHERE rc.[RubricId] = r.[Id] AND rc.[Code] = N'VALUE'
       );
+
+    -- Sau khi thêm tiêu chí: chia đều % nguyên, tổng = 100 mỗi rubric.
+    ;WITH ordered AS (
+      SELECT
+        c.Id,
+        ROW_NUMBER() OVER (PARTITION BY c.RubricId ORDER BY c.DisplayOrder, c.Id) AS rn,
+        COUNT(*) OVER (PARTITION BY c.RubricId) AS cnt
+      FROM [assessment].[RubricCriteria] c
+    ),
+    alloc AS (
+      SELECT Id, rn, (100 / cnt) AS basePct, (100 % cnt) AS rem
+      FROM ordered
+    )
+    UPDATE c
+    SET c.Weight = CAST((a.basePct + CASE WHEN a.rn <= a.rem THEN 1 ELSE 0 END) AS decimal(9,4)) / 100.0
+    FROM [assessment].[RubricCriteria] c
+    INNER JOIN alloc a ON a.Id = c.Id;
 END
 GO
 
-PRINT N'>> BABOK v3 catalog seeded (6 Knowledge Areas) + rubric criteria remapped/extended.';
+PRINT N'>> BABOK v3 catalog seeded + rubric weights even integers (sum = 100%).';
 GO

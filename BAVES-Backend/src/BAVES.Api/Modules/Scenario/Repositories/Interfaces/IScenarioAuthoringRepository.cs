@@ -18,6 +18,14 @@ public interface IScenarioAuthoringRepository
     );
 
     /// <summary>
+    /// Map ApplicationId → (ApplicationName, IndustryName) cho hiển thị hàng đợi duyệt.
+    /// </summary>
+    Task<IReadOnlyDictionary<int, (string ApplicationName, string IndustryName)>> GetApplicationScopeMapAsync(
+        IEnumerable<int> applicationIds,
+        CancellationToken cancellationToken = default
+    );
+
+    /// <summary>
     /// Kiểm tra mã Scenario Code đã tồn tại hay chưa.
     /// </summary>
     Task<bool> ScenarioCodeExistsAsync(

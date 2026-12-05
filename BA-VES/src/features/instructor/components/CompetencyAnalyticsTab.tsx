@@ -1,11 +1,8 @@
-import { useState, useEffect } from "react";
+﻿import { useState, useEffect } from "react";
+import { toast } from "../../../utils/systemToast";
 import {
   BarChart3,
   Download,
-  GraduationCap,
-  Target,
-  Waypoints,
-  Users,
 } from "lucide-react";
 import { Card } from "../../../components/ui/Card";
 import { Button } from "../../../components/ui/Button";
@@ -61,7 +58,7 @@ export function CompetencyAnalyticsTab() {
 
   const handleExport = () => {
     if (!analytics) {
-      alert("Chưa có dữ liệu analytics để xuất. Chọn một lớp có dữ liệu trước.");
+      toast.alert("Chưa có dữ liệu analytics để xuất. Chọn một lớp có dữ liệu trước.");
       return;
     }
 
@@ -225,7 +222,7 @@ export function CompetencyAnalyticsTab() {
                 <th className="px-4 py-3.5 text-center">Bài đã nộp</th>
                 <th className="px-4 py-3.5 text-center">Đã thẩm định</th>
                 <th className="px-4 py-3.5 text-center">Điểm AI trung bình</th>
-                <th className="px-4 py-3.5 text-center">Điểm Chuyên gia</th>
+                <th className="px-4 py-3.5 text-center">Điểm giảng viên</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#e6edf2]">
@@ -288,45 +285,6 @@ export function CompetencyAnalyticsTab() {
           </table>
         </div>
       </Card>
-
-      {/* Lời Khuyên Sư Phạm */}
-      <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="p-5 border-[#d9e4ec]">
-          <div className="flex items-center gap-2 text-[#2f638c]">
-            <GraduationCap size={18} />
-            <h4 className="text-xs font-bold uppercase tracking-wider text-[#132d49]">
-              Lên kế hoạch bài tập bổ trợ
-            </h4>
-          </div>
-          <p className="mt-2 text-xs leading-5 text-[#667d93]">
-            Nếu lớp có điểm phần xử lý thay đổi còn thấp, thầy cô nên giao thêm bài tập có tình huống bất ngờ để các bạn quen dần với việc xử lý sự cố.
-          </p>
-        </Card>
-
-        <Card className="p-5 border-[#d9e4ec]">
-          <div className="flex items-center gap-2 text-[#9b681d]">
-            <Target size={18} />
-            <h4 className="text-xs font-bold uppercase tracking-wider text-[#132d49]">
-              Nhắc nhở kỹ năng cần rèn
-            </h4>
-          </div>
-          <p className="mt-2 text-xs leading-5 text-[#667d93]">
-            Ở buổi học kế tiếp, hãy dặn học viên tập thói quen tóm tắt lại lời của sếp hoặc khách hàng trước khi đưa ra kết luận để tránh hiểu nhầm.
-          </p>
-        </Card>
-
-        <Card className="p-5 border-[#d9e4ec]">
-          <div className="flex items-center gap-2 text-[#2d7b60]">
-            <Waypoints size={18} />
-            <h4 className="text-xs font-bold uppercase tracking-wider text-[#132d49]">
-              Thử thách đa ngành nghề
-            </h4>
-          </div>
-          <p className="mt-2 text-xs leading-5 text-[#667d93]">
-            Sau khi học viên đã làm quen với bài tập Kho vận, thầy cô có thể giao thử đề bài Ngân hàng hoặc Bệnh viện để kiểm tra độ linh hoạt của các bạn.
-          </p>
-        </Card>
-      </div>
     </div>
   );
 }

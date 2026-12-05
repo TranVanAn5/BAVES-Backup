@@ -1,12 +1,15 @@
 import {
   ArrowRight,
   Download,
+  History,
   Sparkles,
   Target,
   TrendingUp,
   Zap,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
+import { Badge as AstryxBadge } from "@astryxdesign/core/Badge";
+import { Button as AstryxButton } from "@astryxdesign/core/Button";
 import { Badge } from "../../components/ui/Badge";
 import { Button } from "../../components/ui/Button";
 import { Card } from "../../components/ui/Card";
@@ -20,6 +23,7 @@ import {
   type CompetencyProgressDto,
   type CompetencySessionScoreDto,
 } from "../../services/assessmentService";
+import { catalogService } from "../../services/catalogService";
 import { resolveBabokAreaMeta, sortBabokAreas } from "./babokCatalog";
 
 type AreaView = {
@@ -119,45 +123,33 @@ function CompetencyRadar({ areas }: { areas: AreaView[] }) {
   );
 }
 
-function SessionSparkline({ sessions }: { sessions: CompetencySessionScoreDto[] }) {
-  const points = [...sessions]
-    .filter((s) => s.displayScore != null)
-    .slice(0, 8)
-    .reverse()
-    .map((s) => Math.round(Number(s.displayScore)));
-
-  if (points.length === 0) {
-    return <p className="py-6 text-center text-xs text-slate">Chưa có điểm phiên để vẽ xu hướng.</p>;
-  }
-
-  const max = Math.max(100, ...points);
-  return (
-    <div className="flex h-28 items-end gap-1.5">
-      {points.map((value, idx) => (
-        <div key={idx} className="flex flex-1 flex-col items-center justify-end gap-1">
-          <span className="font-mono text-[10px] font-semibold text-navy">{value}</span>
-          <div
-            className="w-full rounded-t-md bg-navy/85 transition-all"
-            style={{ height: `${Math.max(8, (value / max) * 100)}%` }}
-            title={`${value}/100`}
-          />
-        </div>
-      ))}
-    </div>
-  );
+function isCompletedSession(ses: CompetencySessionScoreDto): boolean {
+  const status = String(ses.status || "").toLowerCase();
+  return status.includes("completed") || status === "2" || ses.completedAt != null;
 }
 
 export function ProgressPage({ navigate }: { navigate: (route: RouteKey) => void }) {
-  const { setCurrentSessionId, setCurrentSubmissionId } = useApp();
+  const { setCurrentSubmissionId, openSessionWorkspace } = useApp();
   const [progress, setProgress] = useState<CompetencyProgressDto | null>(null);
   const [loading, setLoading] = useState(false);
+  const [scenarioTitles, setScenarioTitles] = useState<Record<number, string>>({});
   const printRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     async function load() {
       setLoading(true);
       try {
-        setProgress(await assessmentService.getCompetencyProgress());
+        const [progressRes, scenarios] = await Promise.all([
+          assessmentService.getCompetencyProgress(),
+          catalogService.getScenarios(undefined, true).catch(() => []),
+        ]);
+        setProgress(progressRes);
+        const titles: Record<number, string> = {};
+        for (const sc of scenarios || []) {
+          const vid = sc.publishedVersionId ?? sc.id;
+          if (vid) titles[vid] = sc.title;
+        }
+        setScenarioTitles(titles);
       } catch (err) {
         console.warn("Chưa tải được hồ sơ năng lực:", err);
         setProgress(null);
@@ -190,9 +182,33 @@ export function ProgressPage({ navigate }: { navigate: (route: RouteKey) => void
 
   const averageScore =
     progress?.averageDisplayScore != null ? Math.round(Number(progress.averageDisplayScore)) : null;
+  const averageRawScore =
+    progress?.averageRawScore != null ? Math.round(Number(progress.averageRawScore)) : null;
   const sessions = progress?.sessions ?? [];
   const areas = useMemo(() => toAreaViews(progress?.knowledgeAreas ?? []), [progress]);
   const level = levelFromScore(averageScore);
+
+  const difficultyLabel = (value?: string | null) => {
+    const key = (value || "").toLowerCase();
+    if (key === "beginner") return "Cơ bản";
+    if (key === "intermediate") return "Trung cấp";
+    if (key === "advanced") return "Nâng cao";
+    return value || "—";
+  };
+
+  const openRecentSession = (ses: CompetencySessionScoreDto) => {
+    if (isCompletedSession(ses)) {
+      navigate("simulation-history");
+      return;
+    }
+    void openSessionWorkspace(
+      ses.sessionId,
+      ses.scenarioVersionId,
+      scenarioTitles[ses.scenarioVersionId] || `Kịch bản #${ses.scenarioVersionId}`
+    );
+    setCurrentSubmissionId(ses.latestSubmissionId ?? null);
+    navigate(ses.latestSubmissionId ? "assessment" : "simulation");
+  };
 
   const scoredAreas = areas.filter((a) => a.score != null) as Array<AreaView & { score: number }>;
   const strengths = [...scoredAreas].sort((a, b) => b.score - a.score).slice(0, 2);
@@ -215,28 +231,40 @@ export function ProgressPage({ navigate }: { navigate: (route: RouteKey) => void
         description="Nhìn nhanh: đang ở mức nào, mạnh ở đâu, cần luyện gì tiếp."
         actions={
           <div className="flex flex-wrap items-center gap-2.5">
-            <Button
+            <AstryxButton
+              label="Lịch sử mô phỏng"
               variant="secondary"
+              size="sm"
+              icon={<History size={14} />}
+              onClick={() => navigate("simulation-history")}
+            />
+            <AstryxButton
+              label="Xuất PDF"
+              variant="secondary"
+              size="sm"
+              icon={<Download size={14} />}
+              isDisabled={!progress}
               onClick={exportPdf}
-              disabled={!progress}
-              className="gap-2 border-slate/20 text-xs font-semibold text-navy"
-            >
-              <Download size={14} /> Xuất PDF
-            </Button>
-            <Button
+            />
+            <AstryxButton
+              label="Luyện tiếp"
+              variant="primary"
+              size="sm"
+              icon={<ArrowRight size={14} />}
               onClick={() => navigate("scenarios")}
-              className="gap-2 bg-navy text-xs font-semibold text-white shadow-sm hover:bg-navy-light"
-            >
-              Luyện tiếp <ArrowRight size={14} />
-            </Button>
+            />
           </div>
         }
       />
 
-      <div ref={printRef} className="space-y-5">
+      <div ref={printRef} className="mt-4 space-y-5">
         {/* Snapshot */}
-        <section className="overflow-hidden rounded-2xl border border-slate/15 bg-gradient-to-br from-navy via-navy to-[#1a3a5c] p-5 text-white shadow-sm sm:p-6">
-          <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr] lg:items-center">
+        <section className="reveal-up learner-hero-sheen relative overflow-hidden rounded-2xl border border-slate/15 bg-gradient-to-br from-navy via-navy to-[#1a3a5c] p-5 text-white shadow-[0_18px_40px_-22px_rgba(16,42,67,0.55)] sm:p-6">
+          <div
+            className="pointer-events-none absolute -right-10 top-0 h-36 w-36 rounded-full bg-brass/20 blur-3xl"
+            aria-hidden="true"
+          />
+          <div className="relative z-10 grid gap-6 lg:grid-cols-[1.2fr_0.8fr] lg:items-center">
             <div>
               <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-white/60">
                 Mức năng lực hiện tại
@@ -246,11 +274,19 @@ export function ProgressPage({ navigate }: { navigate: (route: RouteKey) => void
                   {loading ? "…" : averageScore != null ? averageScore : "—"}
                 </strong>
                 <span className="mb-1 text-sm text-white/70">/ 100</span>
-                <span className="mb-1.5 rounded-full bg-white/15 px-2.5 py-1 text-xs font-bold">
-                  {loading ? "Đang tải" : level.label}
-                </span>
+                <AstryxBadge
+                  variant="warning"
+                  label={loading ? "Đang tải" : level.label}
+                />
               </div>
               <p className="mt-2 max-w-xl text-sm text-white/75">{level.hint}</p>
+              <p className="mt-2 max-w-xl text-[11px] leading-5 text-white/60">
+                Điểm đã điều chỉnh theo độ khó kịch bản: Cơ bản ×0.80 · Trung cấp ×0.92 · Nâng cao ×1.00
+                {averageRawScore != null && averageScore != null && averageRawScore !== averageScore
+                  ? ` (điểm thô trung bình ${averageRawScore} → năng lực ${averageScore}).`
+                  : "."}{" "}
+                Làm tốt scenario khó đóng góp nhiều hơn scenario dễ.
+              </p>
 
               <div className="mt-5 flex flex-wrap gap-4 text-xs">
                 <div>
@@ -304,7 +340,7 @@ export function ProgressPage({ navigate }: { navigate: (route: RouteKey) => void
         </section>
 
         {/* Strengths / Improve */}
-        <section className="grid gap-4 md:grid-cols-2">
+        <section className="reveal-up reveal-delay-1 grid gap-4 md:grid-cols-2">
           <Card className="border-emerald-200/70 bg-emerald-50/40 p-5">
             <div className="flex items-center gap-2">
               <span className="grid h-8 w-8 place-items-center rounded-lg bg-emerald-600/15 text-emerald-700">
@@ -359,7 +395,7 @@ export function ProgressPage({ navigate }: { navigate: (route: RouteKey) => void
         </section>
 
         {/* KA bars + trend */}
-        <section className="grid gap-4 xl:grid-cols-2">
+        <section className="reveal-up reveal-delay-2 grid gap-4 xl:grid-cols-2">
           <Card className="border-slate/15 p-5">
             <h2 className="text-sm font-bold text-navy">Sáu vùng tri thức</h2>
             <div className="mt-4 space-y-3.5">
@@ -405,36 +441,35 @@ export function ProgressPage({ navigate }: { navigate: (route: RouteKey) => void
                 <Sparkles size={12} /> {sessions.length} phiên
               </span>
             </div>
-            <div className="mt-4">
-              <SessionSparkline sessions={sessions} />
-            </div>
             <div className="mt-4 max-h-48 space-y-2 overflow-y-auto pr-1">
               {sessions.slice(0, 5).map((ses) => {
-                const done =
-                  ses.status.toLowerCase().includes("completed") || ses.completedAt != null;
+                const done = isCompletedSession(ses);
                 return (
                   <button
                     key={ses.sessionId}
                     type="button"
-                    onClick={() => {
-                      setCurrentSessionId(ses.sessionId);
-                      setCurrentSubmissionId(ses.latestSubmissionId ?? null);
-                      navigate(ses.latestSubmissionId ? "assessment" : "simulation");
-                    }}
-                    className="flex w-full items-center justify-between gap-3 rounded-lg border border-slate/10 bg-white px-3 py-2.5 text-left transition hover:border-navy/25 hover:bg-mist/20"
+                    onClick={() => openRecentSession(ses)}
+                    className="learner-surface flex w-full items-center justify-between gap-3 rounded-lg border border-slate/10 bg-white px-3 py-2.5 text-left"
                   >
                     <div>
                       <span className="font-mono text-[10px] font-bold text-brass">
                         SES-{String(ses.sessionId).padStart(4, "0")}
                       </span>
                       <span className="mt-0.5 block text-xs font-semibold text-navy">
-                        Kịch bản #{ses.scenarioVersionId} · Lần {ses.attemptNo}
+                        {scenarioTitles[ses.scenarioVersionId] || `Kịch bản #${ses.scenarioVersionId}`}
+                        {" · "}Lần {ses.attemptNo}
+                        {" · "}
+                        {difficultyLabel(ses.scenarioDifficulty)}
                       </span>
                     </div>
-                    <Badge tone={ses.displayScore != null ? "green" : done ? "amber" : "amber"}>
-                      {ses.displayScore != null
-                        ? `${Math.round(Number(ses.displayScore))}/100`
-                        : "Chưa chấm"}
+                    <Badge tone={ses.adjustedScore != null || ses.displayScore != null ? "green" : done ? "amber" : "gray"}>
+                      {ses.adjustedScore != null
+                        ? `${Math.round(Number(ses.adjustedScore))}/100`
+                        : ses.displayScore != null
+                          ? `${Math.round(Number(ses.displayScore))}/100`
+                          : done
+                            ? "Đã nghiệm thu"
+                            : "Đang làm"}
                     </Badge>
                   </button>
                 );
@@ -447,6 +482,7 @@ export function ProgressPage({ navigate }: { navigate: (route: RouteKey) => void
             </div>
           </Card>
         </section>
+
       </div>
     </>
   );

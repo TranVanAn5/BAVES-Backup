@@ -11,7 +11,7 @@ import {
 } from "./apiClient";
 
 export interface ValidateAiConnectionPayload {
-  provider: "OpenAI" | "Gemini";
+  provider: "Gemini";
   model: string;
   apiKey: string;
 }

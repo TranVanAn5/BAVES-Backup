@@ -14,7 +14,18 @@ public class ExpertBooking
 
     public int ExpertId { get; set; }
 
+    public int? AvailabilitySlotId { get; set; }
+
     public BookingStatus Status { get; set; } = BookingStatus.Pending;
+
+    /// <summary>True nếu hệ thống tự đóng sau 2 giờ.</summary>
+    public bool AutoClosed { get; set; }
+
+    /// <summary>Learner đã dùng quyền hủy 1 lần cho chuỗi lịch của bài nộp này.</summary>
+    public bool LearnerCancelUsed { get; set; }
+
+    /// <summary>Expert đã dùng quyền đổi lịch 1 lần cho chuỗi lịch của bài nộp này.</summary>
+    public bool ExpertRescheduleUsed { get; set; }
 
     public DateTimeOffset? ScheduledStartTime { get; set; }
 

@@ -8,6 +8,7 @@ using HumanReviewCriterionScoreEntity = BAVES.Api.Modules.Assessment.Models.Enti
 using ReviewRequestEntity = BAVES.Api.Modules.Assessment.Models.Entities.ReviewRequest;
 using ExpertBookingEntity = BAVES.Api.Modules.Assessment.Models.Entities.ExpertBooking;
 using ConsultationMessageEntity = BAVES.Api.Modules.Assessment.Models.Entities.ConsultationMessage;
+using ExpertAvailabilitySlotEntity = BAVES.Api.Modules.Assessment.Models.Entities.ExpertAvailabilitySlot;
 using Microsoft.EntityFrameworkCore;
 
 namespace BAVES.Api.Modules.Assessment.Data;
@@ -24,6 +25,7 @@ public sealed class AssessmentDbContext(DbContextOptions<AssessmentDbContext> op
     public DbSet<ReviewRequestEntity> ReviewRequests => Set<ReviewRequestEntity>();
     public DbSet<ExpertBookingEntity> ExpertBookings => Set<ExpertBookingEntity>();
     public DbSet<ConsultationMessageEntity> ConsultationMessages => Set<ConsultationMessageEntity>();
+    public DbSet<ExpertAvailabilitySlotEntity> ExpertAvailabilitySlots => Set<ExpertAvailabilitySlotEntity>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

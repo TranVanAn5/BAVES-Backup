@@ -1,8 +1,12 @@
 -- =============================================================================
 -- BA-VES MVP Initial Schema (Standardized with 5-Step ERD Process)
--- 43 tables / 10 schemas + 4 BABOK & Elicitation Report Views.
+-- 44 tables / 11 schemas + 4 BABOK & Elicitation Report Views.
 -- 100% compatible with BAVES.Api EF Core DbContexts & Existing/Upcoming APIs.
+-- sqlcmd mặc định QUOTED_IDENTIFIER OFF; index lọc (WHERE ...) cần ON.
 -- =============================================================================
+SET ANSI_NULLS ON;
+SET QUOTED_IDENTIFIER ON;
+GO
 
 IF SCHEMA_ID(N'identity')   IS NULL EXEC(N'CREATE SCHEMA [identity];');
 IF SCHEMA_ID(N'content')    IS NULL EXEC(N'CREATE SCHEMA [content];');
@@ -14,6 +18,7 @@ IF SCHEMA_ID(N'analysis')   IS NULL EXEC(N'CREATE SCHEMA [analysis];');
 IF SCHEMA_ID(N'artifact')   IS NULL EXEC(N'CREATE SCHEMA [artifact];');
 IF SCHEMA_ID(N'assessment') IS NULL EXEC(N'CREATE SCHEMA [assessment];');
 IF SCHEMA_ID(N'commerce')   IS NULL EXEC(N'CREATE SCHEMA [commerce];');
+IF SCHEMA_ID(N'notification') IS NULL EXEC(N'CREATE SCHEMA [notification];');
 GO
 
 -- =============================================================================
@@ -971,8 +976,45 @@ CREATE INDEX [IX_Orders_IdempotencyKey] ON [commerce].[Orders] ([IdempotencyKey]
 CREATE INDEX [IX_Entitlements_UserId_Status] ON [commerce].[Entitlements] ([UserId], [Status]);
 CREATE INDEX [IX_Entitlements_Scope] ON [commerce].[Entitlements] ([ScopeType], [ScopeId]);
 GO
+
 -- =============================================================================
--- 11. REPORT VIEWS (Mục 9.4 Quy trình ERD)
+-- 11. SCHEMA: [notification] — Hộp thư thông báo cho từng người dùng
+-- =============================================================================
+CREATE TABLE [notification].[Notifications] (
+    [Id]         int               NOT NULL IDENTITY,
+    [UserId]     int               NOT NULL,
+    [Type]       nvarchar(40)      NOT NULL, -- SubmissionReceived, ReviewRequestCreated, ReviewCompleted, BookingConfirmed, BookingCancelled, PaymentSucceeded, PaymentFailed
+    [Title]      nvarchar(200)     NOT NULL,
+    [Body]       nvarchar(max)     NOT NULL,
+    [ActionUrl]  nvarchar(500)     NULL,
+    [IsRead]     bit               NOT NULL DEFAULT 0,
+    [ReadAt]     datetimeoffset(3) NULL,
+    [CreatedAt]  datetimeoffset(3) NOT NULL DEFAULT SYSDATETIMEOFFSET(),
+    CONSTRAINT [PK_Notifications] PRIMARY KEY ([Id]),
+    CONSTRAINT [CK_Notifications_Type] CHECK ([Type] IN (
+        N'SubmissionReceived',
+        N'ReviewRequestCreated',
+        N'ReviewCompleted',
+        N'BookingConfirmed',
+        N'BookingCancelled',
+        N'PaymentSucceeded',
+        N'PaymentFailed'
+    )),
+    CONSTRAINT [CK_Notifications_ReadAt] CHECK (
+        ([IsRead] = 1 AND [ReadAt] IS NOT NULL) OR ([IsRead] = 0 AND [ReadAt] IS NULL)
+    )
+    -- Cố tình KHÔNG tạo FK tới [identity].[Users]: module Notification không sở hữu
+    -- bảng Users (module Identity là chủ sở hữu). Tính hợp lệ của [UserId] được
+    -- đảm bảo ở tầng service khi tạo thông báo.
+);
+GO
+
+CREATE INDEX [IX_Notifications_UserId_CreatedAt] ON [notification].[Notifications] ([UserId], [CreatedAt]);
+CREATE INDEX [IX_Notifications_UserId_IsRead] ON [notification].[Notifications] ([UserId], [IsRead]);
+GO
+
+-- =============================================================================
+-- 12. REPORT VIEWS (Mục 9.4 Quy trình ERD)
 -- =============================================================================
 CREATE OR ALTER VIEW [assessment].[v_LearnerBabokCompetencyRadar] AS
 SELECT

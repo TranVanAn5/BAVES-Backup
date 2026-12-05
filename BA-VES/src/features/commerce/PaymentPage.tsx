@@ -1,4 +1,5 @@
-import { useState, useEffect, useMemo } from "react";
+﻿import { useState, useEffect, useMemo } from "react";
+import { toast } from "../../utils/systemToast";
 import {
   Check,
   CheckCircle2,
@@ -108,8 +109,14 @@ export function PaymentPage({ navigate }: PaymentPageProps) {
       if (plansRes.status === "fulfilled") setPlans(plansRes.value);
       if (ordersRes.status === "fulfilled") setOrders(ordersRes.value);
       if (entRes.status === "fulfilled") setEntitlements(entRes.value);
-      if (revRes.status === "fulfilled") setReviewCredits(revRes.value.credits);
-      if (conRes.status === "fulfilled") setConsultationCredits(conRes.value.credits);
+      if (revRes.status === "fulfilled") {
+        const n = Number(revRes.value?.totalCredits ?? revRes.value?.credits);
+        setReviewCredits(Number.isFinite(n) ? n : 0);
+      }
+      if (conRes.status === "fulfilled") {
+        const n = Number(conRes.value?.totalCredits ?? conRes.value?.credits);
+        setConsultationCredits(Number.isFinite(n) ? n : 0);
+      }
       if (appsRes.status === "fulfilled") setApplications(appsRes.value);
       if (indRes.status === "fulfilled") setIndustries(indRes.value);
       if (scenRes.status === "fulfilled") setScenarios(scenRes.value);
@@ -150,7 +157,9 @@ export function PaymentPage({ navigate }: PaymentPageProps) {
       "PLAN-ALL-ACCESS",
     ].includes(p.code)
   );
-  const addonPlans = sortedPlans.filter((p) => p.code.startsWith("PLAN-EXPERT"));
+  const reviewAddonPlans = sortedPlans.filter((p) => p.code.startsWith("PLAN-EXPERT"));
+  const consultAddonPlans = sortedPlans.filter((p) => p.code.startsWith("PLAN-CONSULT"));
+  const addonPlans = [...reviewAddonPlans, ...consultAddonPlans];
   const otherPlans = sortedPlans.filter(
     (p) => !corePlans.includes(p) && !addonPlans.includes(p) && p.code !== "PLAN-FREE"
   );
@@ -186,13 +195,13 @@ export function PaymentPage({ navigate }: PaymentPageProps) {
       });
 
       if (plan.price === 0 || order.status === "Paid") {
-        alert(`Đã kích hoạt gói ${plan.name}.`);
+        toast.alert(`Đã kích hoạt gói ${plan.name}.`);
         await loadAllData();
       } else {
         setSelectedOrder(order);
       }
     } catch (err: unknown) {
-      alert(`Lỗi tạo đơn hàng: ${err instanceof Error ? err.message : String(err)}`);
+      toast.alert(`Lỗi tạo đơn hàng: ${err instanceof Error ? err.message : String(err)}`);
     } finally {
       setIsOrdering(null);
       setOrderPreview(null);
@@ -236,9 +245,9 @@ export function PaymentPage({ navigate }: PaymentPageProps) {
     try {
       const cart = await commerceService.addCartItem({ planId: plan.id });
       setCartCount(cart.items.length);
-      alert(`Đã thêm “${plan.name}” vào giỏ (${cart.items.length} mục).`);
+      toast.alert(`Đã thêm “${plan.name}” vào giỏ (${cart.items.length} mục).`);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Không thêm được vào giỏ.");
+      toast.alert(err instanceof Error ? err.message : "Không thêm được vào giỏ.");
     } finally {
       setAddingToCart(false);
     }
@@ -273,9 +282,9 @@ export function PaymentPage({ navigate }: PaymentPageProps) {
         setScopePick(null);
         setPickedScopeId("");
         setScopeSearch("");
-        alert(`Đã thêm vào giỏ (${cart.items.length} mục).`);
+        toast.alert(`Đã thêm vào giỏ (${cart.items.length} mục).`);
       } catch (err) {
-        alert(err instanceof Error ? err.message : "Không thêm được vào giỏ.");
+        toast.alert(err instanceof Error ? err.message : "Không thêm được vào giỏ.");
       } finally {
         setAddingToCart(false);
       }
@@ -731,11 +740,26 @@ export function PaymentPage({ navigate }: PaymentPageProps) {
             </div>
           </section>
 
-          {addonPlans.length > 0 && (
+          {reviewAddonPlans.length > 0 && (
             <section>
-              <h2 className="mb-3 text-sm font-bold text-navy">Add-on Expert (không mở kịch bản mới)</h2>
+              <h2 className="mb-3 text-sm font-bold text-navy">Add-on Expert chấm hồ sơ</h2>
+              <p className="mb-3 text-[11px] text-slate">
+                Mua thêm lượt gửi hồ sơ để chuyên gia chấm theo rubric BABOK. Không mở thêm kịch bản.
+              </p>
               <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
-                {addonPlans.map((p) => renderPlanCard(p))}
+                {reviewAddonPlans.map((p) => renderPlanCard(p))}
+              </div>
+            </section>
+          )}
+
+          {consultAddonPlans.length > 0 && (
+            <section>
+              <h2 className="mb-3 text-sm font-bold text-navy">Add-on cố vấn 1-on-1 (booking)</h2>
+              <p className="mb-3 text-[11px] text-slate">
+                Mua lượt đặt lịch trao đổi trực tiếp với chuyên gia sau khi bài đã được chấm. Mỗi booking trừ 1 credit.
+              </p>
+              <div className="grid gap-6 md:grid-cols-2 lg:grid-cols-3">
+                {consultAddonPlans.map((p) => renderPlanCard(p))}
               </div>
             </section>
           )}

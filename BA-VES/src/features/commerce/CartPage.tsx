@@ -1,4 +1,6 @@
-import { useEffect, useState } from "react";
+﻿import { useEffect, useState } from "react";
+import { toast } from "../../utils/systemToast";
+import { systemConfirm } from "../../utils/systemConfirm";
 import { ShoppingCart, Trash2, RefreshCcw, QrCode, ArrowLeft } from "lucide-react";
 import { PageHeader } from "../../components/common/PageHeader";
 import { Button } from "../../components/ui/Button";
@@ -55,21 +57,21 @@ export function CartPage({
       setCart(next);
       onCartChange?.(next.items.length);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Không xóa được mục.");
+      toast.alert(err instanceof Error ? err.message : "Không xóa được mục.");
     } finally {
       setBusyId(null);
     }
   };
 
   const clearAll = async () => {
-    if (!confirm("Xóa toàn bộ giỏ hàng?")) return;
+    if (!(await systemConfirm("Xóa toàn bộ giỏ hàng?", { title: "Xóa giỏ hàng", confirmLabel: "Xóa hết", tone: "warning" }))) return;
     setBusyId("clear");
     try {
       const next = await commerceService.clearCart();
       setCart(next);
       onCartChange?.(next.items.length);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Không xóa được giỏ.");
+      toast.alert(err instanceof Error ? err.message : "Không xóa được giỏ.");
     } finally {
       setBusyId(null);
     }
@@ -89,7 +91,7 @@ export function CartPage({
       setCart(next);
       onCartChange?.(next.items.length);
       if (order.status === "Paid" || order.amount === 0) {
-        alert("Đã kích hoạt các mục trong giỏ (miễn phí / đã thanh toán).");
+        toast.alert("Đã kích hoạt các mục trong giỏ (miễn phí / đã thanh toán).");
         await load();
       } else {
         setCheckoutOrder(order);

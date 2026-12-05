@@ -1,6 +1,14 @@
 import { apiClient } from "./apiClient";
 
-export type PlanType = "ScenarioSingle" | "AppBundle" | "Subscription" | "Addon";
+export type PlanType =
+  | "Free"
+  | "ScenarioBundle"
+  | "ScenarioSingle"
+  | "AppBundle"
+  | "Subscription"
+  | "ReviewCredit"
+  | "Consultation"
+  | "Addon";
 export type PlanStatus = "Draft" | "Published" | "Archived";
 export type OrderStatus = "Pending" | "Paid" | "Cancelled" | "Expired" | "Failed" | "Refunded";
 
@@ -62,6 +70,10 @@ export interface OrderDto {
   expiresAt: string;
   paidAt?: string;
   lines?: OrderLineDto[] | null;
+  paymentAccountNumber?: string | null;
+  paymentAccountName?: string | null;
+  paymentBankBin?: string | null;
+  paymentDescription?: string | null;
 }
 
 export interface CartItemDto {
@@ -109,8 +121,11 @@ export interface EntitlementDto {
 
 export interface CreditSummaryDto {
   userId: number;
-  credits: number;
+  /** API JSON field: totalCredits */
+  totalCredits: number;
   asOf: string;
+  /** @deprecated legacy alias — prefer totalCredits */
+  credits?: number;
 }
 
 export function entitlementCoversScenario(
@@ -151,6 +166,45 @@ function normalizeScope(scopeType: string | number) {
   return String(scopeType);
 }
 
+export interface AdminPaymentOrderDto {
+  id: number;
+  orderCode: number;
+  userId: number;
+  learnerName?: string | null;
+  learnerEmail?: string | null;
+  planName: string;
+  lineSummary?: string | null;
+  amount: number;
+  currency: string;
+  status: OrderStatus | number;
+  paymentProvider?: string | null;
+  paymentStatus?: string | null;
+  createdAt: string;
+  expiresAt: string;
+  paidAt?: string | null;
+}
+
+export interface AdminPaymentSummaryDto {
+  paidRevenue: number;
+  paidCount: number;
+  pendingAmount: number;
+  pendingCount: number;
+  problemCount: number;
+  cancelledCount: number;
+  refundedCount: number;
+}
+
+export interface AdminPaymentListDto {
+  summary: AdminPaymentSummaryDto;
+  items: AdminPaymentOrderDto[];
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+}
+
+export const PAYMENT_PAGE_SIZE = 8;
+
 export const commerceService = {
   // Plans
   getPlans: async (): Promise<PlanDto[]> => {
@@ -176,6 +230,20 @@ export const commerceService = {
 
   getMyOrders: async (): Promise<OrderDto[]> => {
     return apiClient.get<OrderDto[]>("/api/orders/me");
+  },
+
+  getAdminPayments: async (opts?: {
+    search?: string;
+    status?: string;
+    page?: number;
+    pageSize?: number;
+  }): Promise<AdminPaymentListDto> => {
+    const params = new URLSearchParams();
+    if (opts?.search?.trim()) params.set("search", opts.search.trim());
+    if (opts?.status && opts.status !== "all") params.set("status", opts.status);
+    params.set("page", String(opts?.page ?? 1));
+    params.set("pageSize", String(opts?.pageSize ?? PAYMENT_PAGE_SIZE));
+    return apiClient.get<AdminPaymentListDto>(`/api/orders/admin?${params.toString()}`);
   },
 
   cancelOrder: async (id: number): Promise<{ message: string }> => {
@@ -214,32 +282,23 @@ export const commerceService = {
   },
 
   getReviewCredits: async (): Promise<CreditSummaryDto> => {
-    return apiClient.get<CreditSummaryDto>("/api/me/review-credits");
+    const row = await apiClient.get<CreditSummaryDto>("/api/me/review-credits");
+    const total = Number(row?.totalCredits ?? row?.credits);
+    return {
+      ...row,
+      totalCredits: Number.isFinite(total) ? total : 0,
+      credits: Number.isFinite(total) ? total : 0,
+    };
   },
 
   getConsultationCredits: async (): Promise<CreditSummaryDto> => {
-    return apiClient.get<CreditSummaryDto>("/api/me/consultation-credits");
+    const row = await apiClient.get<CreditSummaryDto>("/api/me/consultation-credits");
+    const total = Number(row?.totalCredits ?? row?.credits);
+    return {
+      ...row,
+      totalCredits: Number.isFinite(total) ? total : 0,
+      credits: Number.isFinite(total) ? total : 0,
+    };
   },
 
-  // Helper for demo / test: Simulate successful PayOS Webhook payment
-  simulatePayOsWebhook: async (orderCode: number, amount: number): Promise<{ code: string; message: string }> => {
-    const payload = {
-      code: "00",
-      desc: "Success",
-      data: {
-        orderCode,
-        amount,
-        description: "Thanh toán thành công qua PayOS",
-        accountNumber: "VNASP8888",
-        reference: `MOCK-${Date.now()}`,
-        transactionDateTime: new Date().toISOString(),
-        currency: "VND",
-        paymentLinkId: `mock-link-${orderCode}`,
-        code: "00",
-        desc: "Thành công",
-      },
-      signature: "MOCK_VALID_SIGNATURE",
-    };
-    return apiClient.post<{ code: string; message: string }>("/api/payments/payos/webhook", payload);
-  },
 };

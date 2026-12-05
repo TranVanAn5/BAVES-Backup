@@ -53,6 +53,21 @@ public sealed class UsersController(IUserService users) : ControllerBase
         return Ok(await users.UpdateMyProfileAsync(userId, request, cancellationToken));
     }
 
+    /// <summary>Uploads an avatar image from the authenticated user's device.</summary>
+    [HttpPost("me/avatar")]
+    [RequestSizeLimit(2_564_000)]
+    [RequestFormLimits(MultipartBodyLengthLimit = 2_564_000)]
+    [ProducesResponseType<UserProfileDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status401Unauthorized)]
+    public async Task<ActionResult<UserProfileDto>> UploadMyAvatar(
+        IFormFile file,
+        CancellationToken cancellationToken)
+    {
+        var userId = GetUserIdOrThrow();
+        return Ok(await users.UploadMyAvatarAsync(userId, file, cancellationToken));
+    }
+
     /// <summary>Changes the authenticated user's password.</summary>
     [HttpPost("me/change-password")]
     [ProducesResponseType(StatusCodes.Status200OK)]
@@ -67,7 +82,10 @@ public sealed class UsersController(IUserService users) : ControllerBase
         return Ok(new { message = "Đổi mật khẩu thành công." });
     }
 
-    /// <summary>Lists and filters users by search keyword, role, and status (for Instructor/Admin).</summary>
+    /// <summary>
+    /// Lists and filters users by search keyword, role, and status (for Instructor/Admin).
+    /// Default: page=1, pageSize=10 (phân trang ở DB). Gửi pageSize lớn hơn nếu cần tải nhiều hơn.
+    /// </summary>
     [HttpGet]
     [Authorize(Policy = Policies.InstructorOrAdmin)]
     [ProducesResponseType<IReadOnlyList<UserProfileDto>>(StatusCodes.Status200OK)]
@@ -77,12 +95,13 @@ public sealed class UsersController(IUserService users) : ControllerBase
         [FromQuery] string? search,
         [FromQuery] string? role,
         [FromQuery] UserStatus? status,
-        [FromQuery] int? page,
-        [FromQuery] int? pageSize,
-        CancellationToken cancellationToken)
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 10,
+        CancellationToken cancellationToken = default)
     {
-        var result = await users.GetUsersAsync(search, role, status, cancellationToken);
-        return this.OkPaged(result, page, pageSize);
+        var paged = await users.GetUsersPagedAsync(search, role, status, page, pageSize, cancellationToken);
+        this.WritePaginationHeaders(paged);
+        return Ok(paged.Items);
     }
 
     /// <summary>Gets a user's profile and active roles by ID (for Instructor/Admin).</summary>

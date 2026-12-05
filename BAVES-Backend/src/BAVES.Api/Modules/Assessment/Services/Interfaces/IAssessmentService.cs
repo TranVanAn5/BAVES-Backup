@@ -8,6 +8,21 @@ public interface IAssessmentService
 {
     // Rubric & BABOK Tasks Authoring
     Task<IReadOnlyList<BabokTaskDto>> GetBabokTasksAsync(
+        CancellationToken cancellationToken = default,
+        string? search = null,
+        string? knowledgeAreaCode = null);
+
+    Task<BabokTaskDto> CreateBabokTaskAsync(
+        UpsertBabokTaskRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task<BabokTaskDto> UpdateBabokTaskAsync(
+        int id,
+        UpsertBabokTaskRequest request,
+        CancellationToken cancellationToken = default);
+
+    Task DeleteBabokTaskAsync(
+        int id,
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<RubricDetailDto>> GetRubricsAsync(
@@ -64,7 +79,8 @@ public interface IAssessmentService
     Task<bool> AcceptReviewRequestAsync(
         int reviewerId,
         int requestId,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        string? reviewerRole = null);
 
     Task<ReviewCaseDossierDto?> GetReviewCaseDossierAsync(
         int reviewerId,

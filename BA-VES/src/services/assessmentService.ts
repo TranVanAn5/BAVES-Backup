@@ -104,6 +104,7 @@ export interface ReviewRequestDto {
   requestedAt: string;
   acceptedAt: string | null;
   completedAt: string | null;
+  learnerName?: string | null;
 }
 
 export interface HumanReviewCriterionScoreDto {
@@ -137,12 +138,17 @@ export interface ArtifactSnapshotDto {
   versionNo: number;
   plainTextContent?: string | null;
   structuredContentJson?: string | null;
+  templateCode?: string | null;
+  deliverableCode?: string | null;
+  htmlContent?: string | null;
 }
 
 export interface PlanSnapshotDto {
   objective?: string | null;
   approach?: string | null;
   expectedOutputs?: string | null;
+  source?: string | null;
+  sourceArtifactId?: number | null;
 }
 
 export interface AnalysisItemSnapshotDto {
@@ -170,6 +176,36 @@ export interface SprintReviewEvidenceDto {
   decision?: string | null;
   digest?: string | null;
   challengeQuestions: string[];
+  chairSpeakerName?: string | null;
+  chairReply?: string | null;
+  improvementNotes?: string[];
+  approvedPoints?: string[];
+}
+
+export interface ReviewScenarioSprintBriefDto {
+  sprintNo: number;
+  focus: string;
+  templateCodes?: string | null;
+  durationValue: number;
+  durationUnit: string;
+}
+
+export interface ReviewScenarioBriefDto {
+  scenarioVersionId: number;
+  scenarioCode: string;
+  scenarioTitle: string;
+  scenarioDescription?: string | null;
+  difficulty: string;
+  summary?: string | null;
+  businessContext: string;
+  businessProblem: string;
+  businessObjectives: string;
+  baRole: string;
+  assignment?: string | null;
+  inScope?: string | null;
+  outOfScope?: string | null;
+  knownConstraints?: string | null;
+  sprints: ReviewScenarioSprintBriefDto[];
 }
 
 export interface ReviewCaseDossierDto {
@@ -177,15 +213,29 @@ export interface ReviewCaseDossierDto {
   submissionId: number;
   sessionId: number;
   learnerId: number;
+  learnerName?: string | null;
   status: string;
   requestNote: string | null;
   requestedAt: string;
   artifact: ArtifactSnapshotDto;
+  artifacts: ArtifactSnapshotDto[];
   plan?: PlanSnapshotDto | null;
-  analysisItems: AnalysisItemSnapshotDto[];
+  analysisItems?: AnalysisItemSnapshotDto[];
   aiFeedback?: AIPracticeFeedbackDto | null;
   sprintReviews: SprintReviewEvidenceDto[];
   rubricCriteria: ReviewRubricCriterionDto[];
+  scenarioBrief?: ReviewScenarioBriefDto | null;
+  interviewMessages?: ReviewInterviewMessageDto[] | null;
+}
+
+export interface ReviewInterviewMessageDto {
+  id: number;
+  senderType: string;
+  speakerName: string;
+  stakeholderRole?: string | null;
+  sessionAgentId?: number | null;
+  content: string;
+  createdAt: string;
 }
 
 export interface FinalSubmissionReportDto {
@@ -212,6 +262,10 @@ export interface CompetencySessionScoreDto {
   expertFinalScore?: number | null;
   sprintAverageScore?: number | null;
   displayScore?: number | null;
+  scenarioDifficulty?: string | null;
+  difficultyFactor?: number | null;
+  adjustedScore?: number | null;
+  mixWeight?: number | null;
 }
 
 export interface CompetencyKnowledgeAreaDto {
@@ -229,12 +283,53 @@ export interface CompetencyProgressDto {
   averageDisplayScore?: number | null;
   sessions: CompetencySessionScoreDto[];
   knowledgeAreas: CompetencyKnowledgeAreaDto[];
+  averageRawScore?: number | null;
+  scoreModel?: string | null;
 }
+
+export interface UpsertBabokTaskPayload {
+  knowledgeAreaCode: string;
+  knowledgeAreaName: string;
+  code: string;
+  name: string;
+  purpose?: string | null;
+  description?: string | null;
+  babokVersion?: string;
+  displayOrder: number;
+}
+
+export const BABOK_TASK_PAGE_SIZE = 6;
 
 export const assessmentService = {
   // 1. BABOK Tasks & Rubrics
   async getBabokTasks(): Promise<BabokTaskDto[]> {
     return apiClient.get<BabokTaskDto[]>("/api/babok-tasks");
+  },
+
+  async listBabokTasks(opts?: {
+    search?: string;
+    knowledgeArea?: string;
+    page?: number;
+    pageSize?: number;
+  }) {
+    const params = new URLSearchParams();
+    if (opts?.search?.trim()) params.set("search", opts.search.trim());
+    if (opts?.knowledgeArea) params.set("knowledgeArea", opts.knowledgeArea);
+    params.set("page", String(opts?.page ?? 1));
+    params.set("pageSize", String(opts?.pageSize ?? BABOK_TASK_PAGE_SIZE));
+    return apiClient.getPaged<BabokTaskDto>(`/api/babok-tasks?${params.toString()}`);
+  },
+
+  async createBabokTask(payload: UpsertBabokTaskPayload): Promise<BabokTaskDto> {
+    return apiClient.post<BabokTaskDto>("/api/babok-tasks", payload);
+  },
+
+  async updateBabokTask(id: number, payload: UpsertBabokTaskPayload): Promise<BabokTaskDto> {
+    return apiClient.put<BabokTaskDto>(`/api/babok-tasks/${id}`, payload);
+  },
+
+  async deleteBabokTask(id: number): Promise<void> {
+    await apiClient.delete<void>(`/api/babok-tasks/${id}`);
   },
 
   async getRubrics(scenarioVersionId?: number): Promise<RubricDetailDto[]> {

@@ -55,12 +55,24 @@ public class ExpertBookingTests
         mockEntitlementService.Setup(s => s.GetConsultationCreditsAsync(learnerId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(1); // 1 credit available
 
+        var starts = DateTimeOffset.UtcNow.AddDays(1);
+        db.ExpertAvailabilitySlots.Add(new ExpertAvailabilitySlot
+        {
+            ExpertId = expertId,
+            WeekStartDate = DateOnly.FromDateTime(starts.UtcDateTime.Date),
+            StartsAt = starts,
+            EndsAt = starts.AddMinutes(45),
+            Status = AvailabilitySlotStatus.Open,
+            CreatedAt = DateTimeOffset.UtcNow
+        });
+        await db.SaveChangesAsync();
+        var slotId = db.ExpertAvailabilitySlots.Select(s => s.Id).Single();
+
         var service = new BookingService(bookingRepo, mockAssessmentRepo.Object, mockEntitlementService.Object, NullLogger<BookingService>.Instance);
 
         var request = new CreateExpertBookingRequest(
             ReviewRequestId: reviewRequestId,
-            ScheduledStartTime: DateTimeOffset.UtcNow.AddDays(1),
-            ScheduledEndTime: DateTimeOffset.UtcNow.AddDays(1).AddMinutes(45),
+            AvailabilitySlotId: slotId,
             LearnerNote: "Em muốn hỏi thêm về phần Business Rules trong kịch bản OmniMart."
         );
 
@@ -104,7 +116,7 @@ public class ExpertBookingTests
 
         var service = new BookingService(bookingRepo, mockAssessmentRepo.Object, mockEntitlementService.Object, NullLogger<BookingService>.Instance);
 
-        var request = new CreateExpertBookingRequest(reviewRequestId, null, null, "Test");
+        var request = new CreateExpertBookingRequest(reviewRequestId, 1, "Test");
 
         // Act & Assert
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateBookingAsync(learnerId, request));
@@ -138,9 +150,22 @@ public class ExpertBookingTests
         mockEntitlementService.Setup(s => s.GetConsultationCreditsAsync(learnerId, It.IsAny<CancellationToken>()))
             .ReturnsAsync(0); // 0 credits
 
+        var starts = DateTimeOffset.UtcNow.AddDays(1);
+        db.ExpertAvailabilitySlots.Add(new ExpertAvailabilitySlot
+        {
+            ExpertId = 99,
+            WeekStartDate = DateOnly.FromDateTime(starts.UtcDateTime.Date),
+            StartsAt = starts,
+            EndsAt = starts.AddHours(1),
+            Status = AvailabilitySlotStatus.Open,
+            CreatedAt = DateTimeOffset.UtcNow
+        });
+        await db.SaveChangesAsync();
+        var slotId = db.ExpertAvailabilitySlots.Select(s => s.Id).Single();
+
         var service = new BookingService(bookingRepo, mockAssessmentRepo.Object, mockEntitlementService.Object, NullLogger<BookingService>.Instance);
 
-        var request = new CreateExpertBookingRequest(reviewRequestId, null, null, "Test");
+        var request = new CreateExpertBookingRequest(reviewRequestId, slotId, "Test");
 
         // Act & Assert
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateBookingAsync(learnerId, request));
@@ -269,7 +294,7 @@ public class ExpertBookingTests
             .ReturnsAsync(reviewReqNoExpert);
 
         var service = new BookingService(bookingRepo, mockAssessmentRepo.Object, mockEntitlementService.Object, NullLogger<BookingService>.Instance);
-        var request = new CreateExpertBookingRequest(reviewRequestId, null, null, null);
+        var request = new CreateExpertBookingRequest(reviewRequestId, 1, null);
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateBookingAsync(learnerId, request));
         Assert.Contains("chưa có Chuyên gia", ex.Message);
@@ -316,7 +341,7 @@ public class ExpertBookingTests
             .ReturnsAsync(2);
 
         var service = new BookingService(bookingRepo, mockAssessmentRepo.Object, mockEntitlementService.Object, NullLogger<BookingService>.Instance);
-        var request = new CreateExpertBookingRequest(reviewRequestId, null, null, "Đặt lần 2");
+        var request = new CreateExpertBookingRequest(reviewRequestId, 1, "Đặt lần 2");
 
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => service.CreateBookingAsync(learnerId, request));
         Assert.Contains("đã được đặt lịch", ex.Message);

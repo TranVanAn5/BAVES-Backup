@@ -21,7 +21,7 @@ export function AnalysisHubPage({ navigate }: { navigate: (route: RouteKey) => v
         <div className="flex items-start gap-3">
           <span className="grid h-10 w-10 shrink-0 place-items-center rounded-xl bg-slate-100 text-navy">
             <SearchCheck size={18} />
-          </span>
+            </span>
           <div className="min-w-0 space-y-2 text-sm leading-6 text-slate">
             <p>
               Phát hiện, giả định, xung đột và yêu cầu nên được ghi trực tiếp trong{" "}
@@ -33,22 +33,22 @@ export function AnalysisHubPage({ navigate }: { navigate: (route: RouteKey) => v
               trên trang phỏng vấn — hội đồng chất vấn dựa trên artifact và lịch sử trao đổi, không
               bắt bạn lập thêm bảng phân tích song song.
             </p>
-          </div>
-        </div>
+                </div>
+              </div>
 
         <div className="mt-5 flex flex-wrap gap-2">
           <Button onClick={() => navigate("docs")} className="gap-1.5">
             <FileText size={14} />
             Soạn Docs
             <ArrowRight size={14} />
-          </Button>
+              </Button>
           <Button variant="secondary" onClick={() => navigate("simulation")} className="gap-1.5">
             <MessageSquareText size={14} />
             Về phỏng vấn / Review Sprint
-          </Button>
+              </Button>
           <Button variant="secondary" onClick={() => navigate("artifacts")} className="gap-1.5">
             Xem hồ sơ nộp
-          </Button>
+                </Button>
         </div>
       </Card>
 

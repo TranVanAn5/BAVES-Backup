@@ -24,17 +24,19 @@ import {
   type ReviewItem,
   type CohortItem,
   type AssignmentItem,
-  type CriterionReview,
+  knowledgeAccessTypeFromApi,
+  pickPreferredVersionsPerScenario,
+  upsertScenarioByCode,
 } from "./instructorData";
 
 import { OverviewTab } from "./components/OverviewTab";
 import { AuthoringTab } from "./components/AuthoringTab";
-import { ReviewModerationTab } from "./components/ReviewModerationTab";
 import { CohortAssignmentTab } from "./components/CohortAssignmentTab";
 import { CompetencyAnalyticsTab } from "./components/CompetencyAnalyticsTab";
+import { onRealtime, RealtimeEvents } from "../../services/realtimeClient";
 
-type TabId = "overview" | "authoring" | "review" | "cohorts" | "analytics";
-const VALID_TABS: TabId[] = ["overview", "authoring", "review", "cohorts", "analytics"];
+type TabId = "overview" | "authoring" | "cohorts" | "analytics";
+const VALID_TABS: TabId[] = ["overview", "authoring", "cohorts", "analytics"];
 
 function authoringStatus(reviewState: string | undefined, hasPublished: boolean): ScenarioVersion["status"] {
   if (reviewState === "PendingReview") return "Chờ duyệt";
@@ -54,9 +56,12 @@ function domainFromCode(code: string): ScenarioVersion["domain"] {
 
 export function InstructorPage() {
   const { instructorTab, setInstructorTab, user } = useApp();
-  const activeTab = VALID_TABS.includes(instructorTab as TabId)
-    ? (instructorTab as TabId)
-    : "overview";
+  const activeTab =
+    instructorTab === "review"
+      ? "cohorts"
+      : VALID_TABS.includes(instructorTab as TabId)
+        ? (instructorTab as TabId)
+        : "overview";
   const setActiveTab = (tab: TabId) => setInstructorTab(tab);
 
   // Quản lý trạng thái dữ liệu tương tác
@@ -128,11 +133,12 @@ export function InstructorPage() {
         const loadedKnowledge: AgentKnowledgeItem[] = [];
         const loadedEvents: ScenarioEventConfig[] = [];
 
+        const preferredMine = pickPreferredVersionsPerScenario(mine);
         const defResults = await Promise.allSettled(
-          mine.map((item) => scenarioAuthoringService.getDefinition(item.versionId))
+          preferredMine.map((item) => scenarioAuthoringService.getDefinition(item.versionId))
         );
 
-        const myScenarios: ScenarioVersion[] = mine.map((item, idx) => {
+        const myScenarios: ScenarioVersion[] = preferredMine.map((item, idx) => {
           const defRes = defResults[idx];
           const def = defRes?.status === "fulfilled" ? defRes.value : null;
           const status = authoringStatus(item.status, item.status === "Published");
@@ -169,14 +175,20 @@ export function InstructorPage() {
 
           if (def?.knowledgeItems) {
             for (const ks of def.knowledgeItems) {
+              const personaAccess = (ks.accessList || []).map((a) => ({
+                personaCode: a.personaName,
+                accessType: knowledgeAccessTypeFromApi(a.accessType),
+                isHidden: !!a.isHidden,
+              }));
               loadedKnowledge.push({
                 id: `KS-${ks.id}`,
                 scenarioId: item.code,
                 title: ks.title,
                 category: "Quy tắc nghiệp vụ",
                 content: normalizeMultilineText(ks.content),
-                confidentiality: ks.accessList?.some((a) => a.isHidden) ? "Nội bộ" : "Công khai",
-                knownByStakeholders: ks.accessList?.map((a) => a.personaName) || [],
+                confidentiality: personaAccess.some((a) => a.isHidden) ? "Tuyệt mật" : "Nội bộ",
+                knownByStakeholders: personaAccess.map((a) => a.personaCode),
+                personaAccess,
               });
             }
           }
@@ -284,7 +296,7 @@ export function InstructorPage() {
 
             return {
               id: `REV-${r.id}`,
-              learner: `Học viên #${r.learnerId}`,
+              learner: r.learnerName?.trim() || `Học viên #${r.learnerId}`,
               cohort: `Bài nộp #${r.submissionId}`,
               scenarioId: `SUB-${r.submissionId}`,
               scenarioTitle: `Bài nộp #${r.submissionId}`,
@@ -313,13 +325,69 @@ export function InstructorPage() {
     loadInstructorData();
   }, [user?.fullName]);
 
+  useEffect(() => {
+    const refreshReviews = async () => {
+      try {
+        const [queueList, mineList] = await Promise.all([
+          assessmentService.getReviewRequests("queue").catch(() => []),
+          assessmentService.getReviewRequests("mine").catch(() => []),
+        ]);
+        const byId = new Map<number, (typeof queueList)[number]>();
+        for (const r of [...(queueList || []), ...(mineList || [])]) byId.set(r.id, r);
+        const mappedReviews: ReviewItem[] = Array.from(byId.values()).map((r) => {
+          const statusRaw = String(r.status || "");
+          let status: ReviewItem["status"] = "pending";
+          if (statusRaw === "Completed") status = "calibrated";
+          else if (statusRaw === "RevisionRequested") status = "revision_requested";
+          else if (statusRaw === "Accepted") status = "pending";
+          return {
+            id: `REV-${r.id}`,
+            learner: r.learnerName?.trim() || `Học viên #${r.learnerId}`,
+            cohort: `Bài nộp #${r.submissionId}`,
+            scenarioId: `SUB-${r.submissionId}`,
+            scenarioTitle: `Bài nộp #${r.submissionId}`,
+            stage: "Deliverables & Assessment",
+            aiScore: 0,
+            aiConfidence: 0,
+            humanScore: null,
+            status,
+            issueSummary: r.requestNote || "Yêu cầu giảng viên chấm điểm và hiệu chỉnh",
+            submittedAt: r.requestedAt ? new Date(r.requestedAt).toLocaleString("vi-VN") : "Mới nộp",
+            due:
+              statusRaw === "Accepted"
+                ? "Đang chấm"
+                : statusRaw === "Completed"
+                  ? "Đã chốt"
+                  : "Chờ nhận",
+            tone: (status === "calibrated"
+              ? "green"
+              : status === "revision_requested"
+                ? "red"
+                : "amber") as const,
+            deliverablesSubmitted: ["Hồ sơ BA"],
+            moderatorNotes: "",
+            criteria: [],
+          };
+        });
+        if (mappedReviews.length > 0) setReviewItems(mappedReviews);
+      } catch {
+        /* ignore */
+      }
+    };
+
+    const unsub = onRealtime(RealtimeEvents.ReviewUpdated, () => {
+      void refreshReviews();
+    });
+    return () => unsub();
+  }, []);
+
   // Xử lý thêm kịch bản mới
   const handleAddScenario = (newSc: ScenarioVersion) => {
     setScenarios((prev) => [newSc, ...prev]);
   };
 
   const handleUpdateScenario = (scenarioId: string, patch: Partial<ScenarioVersion>) => {
-    setScenarios((prev) => prev.map((s) => (s.scenarioId === scenarioId ? { ...s, ...patch } : s)));
+    setScenarios((prev) => upsertScenarioByCode(prev, scenarioId, patch));
   };
 
   const handleRemoveScenario = (scenarioId: string) => {
@@ -400,45 +468,6 @@ export function InstructorPage() {
     setEvents((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
   };
 
-  // Xử lý hiệu chỉnh và chốt điểm cho bài nộp
-  const handleCalibrateScore = (
-    itemId: string,
-    humanScore: number,
-    notes: string,
-    updatedCriteria: CriterionReview[]
-  ) => {
-    setReviewItems((prev) =>
-      prev.map((item) => {
-        if (item.id === itemId) {
-          return {
-            ...item,
-            humanScore,
-            status: "calibrated" as const,
-            moderatorNotes: notes,
-            criteria: updatedCriteria,
-          };
-        }
-        return item;
-      })
-    );
-  };
-
-  // Xử lý yêu cầu học viên làm lại
-  const handleRequestRevision = (itemId: string, reason: string) => {
-    setReviewItems((prev) =>
-      prev.map((item) => {
-        if (item.id === itemId) {
-          return {
-            ...item,
-            status: "revision_requested" as const,
-            moderatorNotes: `Yêu cầu làm lại: ${reason}`,
-          };
-        }
-        return item;
-      })
-    );
-  };
-
   const handleAddAssignment = (newAssignment: AssignmentItem) => {
     setAssignments((prev) => [newAssignment, ...prev]);
   };
@@ -478,10 +507,6 @@ export function InstructorPage() {
         </Button>
       ),
     },
-    review: {
-      title: "Chấm bài",
-      description: "Duyệt điểm AI và nhận xét học viên.",
-    },
     cohorts: {
       title: "Lớp học",
       description: "Quản lý lớp và giao bài tập.",
@@ -494,25 +519,25 @@ export function InstructorPage() {
 
   const currentHeader = tabHeaders[activeTab];
 
+  const hidePageHeader = activeTab === "cohorts";
+
   return (
     <>
-      <PageHeader
-        eyebrow="Giảng viên"
-        title={currentHeader.title}
-        description={currentHeader.description}
-        actions={currentHeader.actions}
-      />
+      {hidePageHeader ? null : (
+        <PageHeader
+          eyebrow="Giảng viên"
+          title={currentHeader.title}
+          description={currentHeader.description}
+          actions={currentHeader.actions}
+        />
+      )}
 
       {activeTab === "overview" && (
         <OverviewTab
           scenarios={scenarios}
-          reviewItems={reviewItems}
           cohorts={cohorts}
           assignments={assignments}
           onSelectTab={(tabId) => setActiveTab(tabId as TabId)}
-          onQuickReview={() => {
-            setActiveTab("review");
-          }}
         />
       )}
 
@@ -533,14 +558,6 @@ export function InstructorPage() {
           onRemoveScenario={handleRemoveScenario}
           onReplaceScenarioAssets={handleReplaceScenarioAssets}
           onSubmitForReview={handleSubmitForReview}
-        />
-      )}
-
-      {activeTab === "review" && (
-        <ReviewModerationTab
-          reviewItems={reviewItems}
-          onCalibrateScore={handleCalibrateScore}
-          onRequestRevision={handleRequestRevision}
         />
       )}
 

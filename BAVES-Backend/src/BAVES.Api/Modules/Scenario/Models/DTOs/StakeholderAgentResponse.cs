@@ -11,7 +11,9 @@ public sealed record StakeholderAgentResponse(
     StakeholderAgentStateDto StateUpdate,
     string PromptVersion,
     StakeholderUsageDto Usage,
-    string? Error);
+    string? Error,
+    string? ErrorCode = null,
+    bool IsFallback = false);
 
 /// <summary>
 /// Thống kê token và độ trễ của một lần gọi AI runtime.

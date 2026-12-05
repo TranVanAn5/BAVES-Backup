@@ -54,6 +54,17 @@ public class OrderRepository : IOrderRepository
             .ToListAsync(ct);
     }
 
+    public Task<List<Order>> GetAllAsync(CancellationToken ct = default)
+    {
+        return _db.Orders
+            .AsNoTracking()
+            .Include(o => o.Plan)
+            .Include(o => o.Lines)
+            .Include(o => o.Transactions)
+            .OrderByDescending(o => o.CreatedAt)
+            .ToListAsync(ct);
+    }
+
     public async Task AddAsync(Order order, CancellationToken ct = default)
     {
         await _db.Orders.AddAsync(order, ct);
@@ -68,6 +79,25 @@ public class OrderRepository : IOrderRepository
     public Task<IDbContextTransaction> BeginTransactionAsync(CancellationToken ct = default)
     {
         return _db.Database.BeginTransactionAsync(ct);
+    }
+
+    public Task ExecuteInTransactionAsync(Func<CancellationToken, Task> action, CancellationToken ct = default)
+    {
+        var strategy = _db.Database.CreateExecutionStrategy();
+        return strategy.ExecuteAsync(async () =>
+        {
+            await using var transaction = await _db.Database.BeginTransactionAsync(ct);
+            try
+            {
+                await action(ct);
+                await transaction.CommitAsync(ct);
+            }
+            catch
+            {
+                await transaction.RollbackAsync(ct);
+                throw;
+            }
+        });
     }
 
     public Task SaveChangesAsync(CancellationToken ct = default)

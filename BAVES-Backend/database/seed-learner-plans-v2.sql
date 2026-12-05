@@ -121,19 +121,19 @@ INSERT INTO [commerce].[PlanScopes] ([PlanId], [ScopeType], [ScopeId])
 VALUES (@P2, N'Application', NULL);
 GO
 
--- Gói 3: Industry — AI + 4 Expert
+-- Gói 3: Industry — AI + 4 Expert + 1 consultation
 IF EXISTS (SELECT 1 FROM [commerce].[Plans] WHERE [Code] = N'PLAN-INDUSTRY')
 BEGIN
     UPDATE [commerce].[Plans]
     SET [Name] = N'Gói 3 — Trọn Industry',
-        [Description] = N'Mở mọi Application/scenario trong 1 ngành. AI chấm không giới hạn phiên (trong hạn gói) + tặng 4 lượt Expert.',
+        [Description] = N'Mở mọi Application/scenario trong 1 ngành. AI chấm không giới hạn phiên (trong hạn gói) + tặng 4 lượt Expert + 1 buổi cố vấn 1-on-1.',
         [PlanType] = N'ScenarioBundle',
         [Price] = 799000,
         [Currency] = N'VND',
         [DurationDays] = 120,
         [SessionQuota] = NULL,
         [ReviewCredits] = 4,
-        [ConsultationCredits] = 0,
+        [ConsultationCredits] = 1,
         [Status] = N'Published',
         [DisplayOrder] = 5
     WHERE [Code] = N'PLAN-INDUSTRY';
@@ -144,8 +144,8 @@ BEGIN
         ([Code], [Name], [Description], [PlanType], [Price], [Currency], [DurationDays], [SessionQuota], [ReviewCredits], [ConsultationCredits], [Status], [DisplayOrder])
     VALUES
         (N'PLAN-INDUSTRY', N'Gói 3 — Trọn Industry',
-         N'Mở mọi Application/scenario trong 1 ngành. AI chấm không giới hạn phiên (trong hạn gói) + tặng 4 lượt Expert.',
-         N'ScenarioBundle', 799000, N'VND', 120, NULL, 4, 0, N'Published', 5);
+         N'Mở mọi Application/scenario trong 1 ngành. AI chấm không giới hạn phiên (trong hạn gói) + tặng 4 lượt Expert + 1 buổi cố vấn 1-on-1.',
+         N'ScenarioBundle', 799000, N'VND', 120, NULL, 4, 1, N'Published', 5);
 END
 
 DECLARE @P3 int = (SELECT [Id] FROM [commerce].[Plans] WHERE [Code] = N'PLAN-INDUSTRY');
@@ -154,19 +154,19 @@ INSERT INTO [commerce].[PlanScopes] ([PlanId], [ScopeType], [ScopeId])
 VALUES (@P3, N'Industry', NULL);
 GO
 
--- Gói 4: All-access — AI + 8 Expert + 1 consultation
+-- Gói 4: All-access — AI + 8 Expert + 3 consultation
 IF EXISTS (SELECT 1 FROM [commerce].[Plans] WHERE [Code] = N'PLAN-ALL-ACCESS')
 BEGIN
     UPDATE [commerce].[Plans]
     SET [Name] = N'Gói 4 — Toàn hệ thống',
-        [Description] = N'Truy cập mọi kịch bản published. AI chấm không giới hạn phiên + 8 lượt Expert + 1 buổi cố vấn 1-on-1.',
+        [Description] = N'Truy cập mọi kịch bản published. AI chấm không giới hạn phiên + 8 lượt Expert + 3 buổi cố vấn 1-on-1.',
         [PlanType] = N'Subscription',
         [Price] = 1490000,
         [Currency] = N'VND',
         [DurationDays] = 180,
         [SessionQuota] = NULL,
         [ReviewCredits] = 8,
-        [ConsultationCredits] = 1,
+        [ConsultationCredits] = 3,
         [Status] = N'Published',
         [DisplayOrder] = 6
     WHERE [Code] = N'PLAN-ALL-ACCESS';
@@ -177,8 +177,8 @@ BEGIN
         ([Code], [Name], [Description], [PlanType], [Price], [Currency], [DurationDays], [SessionQuota], [ReviewCredits], [ConsultationCredits], [Status], [DisplayOrder])
     VALUES
         (N'PLAN-ALL-ACCESS', N'Gói 4 — Toàn hệ thống',
-         N'Truy cập mọi kịch bản published. AI chấm không giới hạn phiên + 8 lượt Expert + 1 buổi cố vấn 1-on-1.',
-         N'Subscription', 1490000, N'VND', 180, NULL, 8, 1, N'Published', 6);
+         N'Truy cập mọi kịch bản published. AI chấm không giới hạn phiên + 8 lượt Expert + 3 buổi cố vấn 1-on-1.',
+         N'Subscription', 1490000, N'VND', 180, NULL, 8, 3, N'Published', 6);
 END
 
 DECLARE @P4 int = (SELECT [Id] FROM [commerce].[Plans] WHERE [Code] = N'PLAN-ALL-ACCESS');
@@ -243,5 +243,61 @@ BEGIN
 END
 GO
 
-PRINT N'>> Learner plans v2 seeded (PLAN-SCENARIO / APPLICATION / INDUSTRY / ALL-ACCESS + Expert add-ons).';
+-- Add-on: 1 buổi cố vấn 1-on-1 (booking với Expert sau khi đã chấm)
+IF EXISTS (SELECT 1 FROM [commerce].[Plans] WHERE [Code] = N'PLAN-CONSULT-1')
+BEGIN
+    UPDATE [commerce].[Plans]
+    SET [Name] = N'Add-on — 1 buổi cố vấn 1-on-1',
+        [Description] = N'Mua thêm 1 lượt đặt lịch trao đổi 1-on-1 với chuyên gia đã chấm bài. Không mở thêm kịch bản, không kèm lượt chấm hồ sơ.',
+        [PlanType] = N'Consultation',
+        [Price] = 199000,
+        [Currency] = N'VND',
+        [DurationDays] = NULL,
+        [SessionQuota] = NULL,
+        [ReviewCredits] = 0,
+        [ConsultationCredits] = 1,
+        [Status] = N'Published',
+        [DisplayOrder] = 12
+    WHERE [Code] = N'PLAN-CONSULT-1';
+END
+ELSE
+BEGIN
+    INSERT INTO [commerce].[Plans]
+        ([Code], [Name], [Description], [PlanType], [Price], [Currency], [DurationDays], [SessionQuota], [ReviewCredits], [ConsultationCredits], [Status], [DisplayOrder])
+    VALUES
+        (N'PLAN-CONSULT-1', N'Add-on — 1 buổi cố vấn 1-on-1',
+         N'Mua thêm 1 lượt đặt lịch trao đổi 1-on-1 với chuyên gia đã chấm bài. Không mở thêm kịch bản, không kèm lượt chấm hồ sơ.',
+         N'Consultation', 199000, N'VND', NULL, NULL, 0, 1, N'Published', 12);
+END
+GO
+
+-- Add-on: 3 buổi cố vấn 1-on-1 (tiết kiệm ~15%)
+IF EXISTS (SELECT 1 FROM [commerce].[Plans] WHERE [Code] = N'PLAN-CONSULT-3')
+BEGIN
+    UPDATE [commerce].[Plans]
+    SET [Name] = N'Add-on — 3 buổi cố vấn 1-on-1',
+        [Description] = N'Gói 3 buổi cố vấn 1-on-1 (~15% rẻ hơn mua lẻ). Dùng để đặt lịch với chuyên gia sau khi hồ sơ đã được chấm.',
+        [PlanType] = N'Consultation',
+        [Price] = 499000,
+        [Currency] = N'VND',
+        [DurationDays] = NULL,
+        [SessionQuota] = NULL,
+        [ReviewCredits] = 0,
+        [ConsultationCredits] = 3,
+        [Status] = N'Published',
+        [DisplayOrder] = 13
+    WHERE [Code] = N'PLAN-CONSULT-3';
+END
+ELSE
+BEGIN
+    INSERT INTO [commerce].[Plans]
+        ([Code], [Name], [Description], [PlanType], [Price], [Currency], [DurationDays], [SessionQuota], [ReviewCredits], [ConsultationCredits], [Status], [DisplayOrder])
+    VALUES
+        (N'PLAN-CONSULT-3', N'Add-on — 3 buổi cố vấn 1-on-1',
+         N'Gói 3 buổi cố vấn 1-on-1 (~15% rẻ hơn mua lẻ). Dùng để đặt lịch với chuyên gia sau khi hồ sơ đã được chấm.',
+         N'Consultation', 499000, N'VND', NULL, NULL, 0, 3, N'Published', 13);
+END
+GO
+
+PRINT N'>> Learner plans v2 seeded (scenario packs + Expert review + Consultation booking add-ons).';
 GO

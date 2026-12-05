@@ -5,6 +5,7 @@ export interface UserProfile {
   email: string | null;
   fullName: string;
   avatarUrl: string | null;
+  phoneNumber?: string | null;
   status: string;
   roles: string[];
   createdAt: string;

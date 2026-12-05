@@ -21,12 +21,15 @@ public sealed class AiRuntimeClient : IAiRuntimeClient
 
     /// <summary>
     /// Creates a new client.
-    /// Timeout is set to 300 seconds.
+    /// Timeout is capped so a hung Gemini call cannot freeze the simulation UI for minutes.
     /// </summary>
     public AiRuntimeClient(HttpClient httpClient, IConfiguration configuration)
     {
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
-        _httpClient.Timeout = TimeSpan.FromSeconds(300);
+        var timeoutSeconds = configuration.GetValue("AiRuntime:TimeoutSeconds", 60);
+        if (timeoutSeconds < 15) timeoutSeconds = 15;
+        if (timeoutSeconds > 120) timeoutSeconds = 120;
+        _httpClient.Timeout = TimeSpan.FromSeconds(timeoutSeconds);
         _internalToken = configuration["AiRuntime:InternalToken"] ?? "baves-internal-secret-token";
     }
 
@@ -84,6 +87,8 @@ public sealed class AiRuntimeClient : IAiRuntimeClient
     }
 
     private const int MaxRetries = 2;
+    /// <summary>Stakeholder calls already rotate models inside the runtime — do not multiply wall time.</summary>
+    private const int StakeholderMaxRetries = 0;
     private static readonly TimeSpan RetryDelay = TimeSpan.FromSeconds(3);
 
     public async Task<StakeholderAgentResponse> RespondAsync(
@@ -92,7 +97,7 @@ public sealed class AiRuntimeClient : IAiRuntimeClient
     {
         Exception? lastException = null;
 
-        for (var attempt = 1; attempt <= MaxRetries + 1; attempt++)
+        for (var attempt = 1; attempt <= StakeholderMaxRetries + 1; attempt++)
         {
             using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "/v1/stakeholder/respond")
             {
@@ -111,7 +116,10 @@ public sealed class AiRuntimeClient : IAiRuntimeClient
                     var message = TryReadErrorMessage(errorBody);
 
                     var statusCode = (int)response.StatusCode;
-                    if (IsTransientStatusCode(statusCode) && attempt <= MaxRetries)
+                    // Do not retry 503/Timeout from runtime — it already exhausted model fallbacks.
+                    if (IsTransientStatusCode(statusCode)
+                        && statusCode != StatusCodes.Status503ServiceUnavailable
+                        && attempt <= StakeholderMaxRetries)
                     {
                         lastException = MapToAiRuntimeException(code, message, statusCode);
                         await Task.Delay(RetryDelay, cancellationToken);
@@ -131,18 +139,30 @@ public sealed class AiRuntimeClient : IAiRuntimeClient
                         StatusCodes.Status502BadGateway);
                 }
 
+                // Never treat fallback / error payloads as a real stakeholder answer.
+                if (result.IsFallback || !string.IsNullOrWhiteSpace(result.ErrorCode))
+                {
+                    var code = string.IsNullOrWhiteSpace(result.ErrorCode) ? "Unavailable" : result.ErrorCode!;
+                    var detail = string.IsNullOrWhiteSpace(result.Error)
+                        ? (string.IsNullOrWhiteSpace(result.Reply)
+                            ? "Stakeholder Agent could not complete the reply."
+                            : result.Reply)
+                        : result.Error!;
+                    throw MapToAiRuntimeException(code, detail, StatusCodes.Status503ServiceUnavailable);
+                }
+
                 return result;
             }
             catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
             {
                 throw new AiRuntimeException(
-                    "AI Runtime did not respond in time. Please try again.",
+                    "AI Runtime phản hồi quá chậm (timeout). Vui lòng đợi vài giây rồi gửi lại câu hỏi.",
                     "Timeout",
                     StatusCodes.Status503ServiceUnavailable);
             }
             catch (HttpRequestException exception)
             {
-                if (attempt <= MaxRetries)
+                if (attempt <= StakeholderMaxRetries)
                 {
                     lastException = exception;
                     await Task.Delay(RetryDelay, cancellationToken);
@@ -150,7 +170,7 @@ public sealed class AiRuntimeClient : IAiRuntimeClient
                 }
 
                 throw new AiRuntimeException(
-                    $"Could not connect to AI Runtime: {exception.Message}",
+                    $"Không kết nối được AI Runtime: {exception.Message}",
                     "Unavailable",
                     StatusCodes.Status503ServiceUnavailable);
             }
@@ -420,6 +440,29 @@ public sealed class AiRuntimeClient : IAiRuntimeClient
         return result ?? throw new AiRuntimeException("AI Runtime returned an empty sprint review.");
     }
 
+    public async Task<DescribeDiagramsRuntimeResponse> DescribeDiagramsAsync(
+        object request,
+        CancellationToken cancellationToken = default)
+    {
+        using var httpRequest = new HttpRequestMessage(HttpMethod.Post, "/v1/vision/describe-diagrams")
+        {
+            Content = JsonContent.Create(request)
+        };
+        httpRequest.Headers.Add("X-Internal-Token", _internalToken);
+
+        using var response = await _httpClient.SendAsync(httpRequest, cancellationToken);
+        if (!response.IsSuccessStatusCode)
+        {
+            var errorBody = await response.Content.ReadAsStringAsync(cancellationToken);
+            throw new AiRuntimeException(
+                $"AI Runtime describe-diagrams failed with status {(int)response.StatusCode}. {errorBody}");
+        }
+
+        var result = await response.Content.ReadFromJsonAsync<DescribeDiagramsRuntimeResponse>(
+            cancellationToken: cancellationToken);
+        return result ?? new DescribeDiagramsRuntimeResponse();
+    }
+
     private static bool IsTransientStatusCode(int statusCode) =>
         statusCode is 503 or 502 or 504 or 429;
 
@@ -428,7 +471,19 @@ public sealed class AiRuntimeClient : IAiRuntimeClient
         try
         {
             using var document = JsonDocument.Parse(body);
-            return document.RootElement.TryGetProperty("code", out var code) ? code.GetString() : null;
+            var root = document.RootElement;
+            if (root.TryGetProperty("code", out var code))
+            {
+                return code.GetString();
+            }
+
+            if (root.TryGetProperty("detail", out var detail) && detail.ValueKind == JsonValueKind.Object
+                && detail.TryGetProperty("code", out var nestedCode))
+            {
+                return nestedCode.GetString();
+            }
+
+            return null;
         }
         catch (JsonException)
         {
@@ -441,7 +496,38 @@ public sealed class AiRuntimeClient : IAiRuntimeClient
         try
         {
             using var document = JsonDocument.Parse(body);
-            return document.RootElement.TryGetProperty("message", out var message) ? message.GetString() : null;
+            var root = document.RootElement;
+            if (root.TryGetProperty("message", out var message))
+            {
+                return message.GetString();
+            }
+
+            if (root.TryGetProperty("detail", out var detail))
+            {
+                if (detail.ValueKind == JsonValueKind.Object
+                    && detail.TryGetProperty("message", out var nestedMessage))
+                {
+                    return nestedMessage.GetString();
+                }
+
+                if (detail.ValueKind == JsonValueKind.String)
+                {
+                    return detail.GetString();
+                }
+
+                // FastAPI / Pydantic validation errors: detail = [{ msg, loc, ... }, ...]
+                if (detail.ValueKind == JsonValueKind.Array && detail.GetArrayLength() > 0)
+                {
+                    var first = detail[0];
+                    if (first.ValueKind == JsonValueKind.Object
+                        && first.TryGetProperty("msg", out var msg))
+                    {
+                        return msg.GetString();
+                    }
+                }
+            }
+
+            return null;
         }
         catch (JsonException)
         {
@@ -451,7 +537,15 @@ public sealed class AiRuntimeClient : IAiRuntimeClient
 
     private static AiRuntimeException MapToAiRuntimeException(string? code, string? message, int httpStatusCode)
     {
-        var detail = message ?? "AI Runtime request failed.";
+        var detail = string.IsNullOrWhiteSpace(message) ? "AI Runtime request failed." : message.Trim();
+        // Prefer learner-facing Vietnamese when upstream still returns English stubs.
+        if (string.Equals(code, "Timeout", StringComparison.OrdinalIgnoreCase)
+            || detail.Contains("did not respond in time", StringComparison.OrdinalIgnoreCase))
+        {
+            detail = "AI Runtime phản hồi quá chậm (timeout). Vui lòng đợi vài giây rồi gửi lại câu hỏi.";
+            code = "Timeout";
+        }
+
         return code switch
         {
             "InvalidApiKey" => new AiRuntimeException(detail, "InvalidApiKey", StatusCodes.Status422UnprocessableEntity),

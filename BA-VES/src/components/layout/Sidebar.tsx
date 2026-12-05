@@ -15,7 +15,6 @@ import {
   MessageSquareText,
   SearchCheck,
   Settings,
-  Settings2,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -23,9 +22,14 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { useEffect, useState } from "react";
 import { useApp } from "../../contexts/AppContext";
+import { catalogService } from "../../services/catalogService";
+import { simulationService, type SessionHistoryItemDto } from "../../services/simulationService";
 import type { AppRole, RouteKey } from "../../types/models";
 import { classNames } from "../../utils/format";
+
+type WorkspaceSessionCard = SessionHistoryItemDto & { scenarioTitle: string };
 
 const roleConfig: Record<
   AppRole,
@@ -39,7 +43,7 @@ const roleConfig: Record<
   learner: {
     badge: "Học viên",
     subtitle: "Không gian Học viên",
-    badgeClass: "bg-blue-50 text-blue-800 border border-blue-200",
+    badgeClass: "bg-navy/8 text-navy border border-navy/15",
     icon: GraduationCap,
   },
   instructor: {
@@ -90,7 +94,6 @@ const instructorMenuItems: Array<{
 }> = [
   { tab: "overview", label: "Tổng quan", icon: LayoutDashboard },
   { tab: "authoring", label: "Kịch bản mô phỏng", icon: Layers3 },
-  { tab: "review", label: "Chấm bài", icon: ClipboardCheck },
   { tab: "cohorts", label: "Lớp học", icon: Users },
   { tab: "analytics", label: "Bảng điểm", icon: BarChart3 },
 ];
@@ -107,8 +110,7 @@ const adminMenuItems: Array<{
   { tab: "users", label: "Tài khoản & Phân quyền", icon: Users },
   { tab: "domains", label: "Lĩnh vực & Ứng dụng", icon: AppWindow },
   { tab: "babok", label: "Khung chuẩn BABOK", icon: BookOpenCheck },
-  { tab: "ai", label: "Cấu hình AI & Token", icon: Settings2 },
-  { tab: "audit", label: "Nhật ký kiểm toán", icon: ShieldCheck },
+  { tab: "payments", label: "Thanh toán", icon: CreditCard },
 ];
 
 const expertMenuItems: Array<{
@@ -136,7 +138,22 @@ export function Sidebar({
   open: boolean;
   onClose: () => void;
 }) {
-  const { role, instructorTab, setInstructorTab, adminTab, setAdminTab, expertTab, setExpertTab, currentSessionId, currentScenarioVersionId, openSettings } = useApp();
+  const {
+    role,
+    instructorTab,
+    setInstructorTab,
+    adminTab,
+    setAdminTab,
+    expertTab,
+    setExpertTab,
+    currentSessionId,
+    openSessionWorkspace,
+    openSettings,
+    workspaceEpoch,
+    setWorkspaceReturnRoute,
+    setEventOpen,
+  } = useApp();
+  const [workspaceSessions, setWorkspaceSessions] = useState<WorkspaceSessionCard[]>([]);
   const homeRoute: RouteKey =
     role === "learner"
       ? "dashboard"
@@ -148,6 +165,58 @@ export function Sidebar({
   const currentRole = roleConfig[role] ?? roleConfig.learner;
   const RoleIcon = currentRole.icon;
 
+  useEffect(() => {
+    if (role !== "learner") return;
+    let cancelled = false;
+
+    (async () => {
+      try {
+        const [sessions, scenarios] = await Promise.all([
+          simulationService.getMySessions(),
+          catalogService.getScenarios(undefined, true),
+        ]);
+        if (cancelled) return;
+
+        const titleByVersion = new Map<number, string>();
+        for (const sc of scenarios || []) {
+          const vid = sc.publishedVersionId ?? sc.id;
+          if (vid) titleByVersion.set(vid, sc.title);
+        }
+
+        const isActive = (status: string | number) => {
+          const s = String(status).toLowerCase();
+          return s === "0" || s === "active" || s === "1" || s === "submitted";
+        };
+
+        // Một scenario chỉ hiện 1 phiên đang làm (mới nhất). Phiên trùng sẽ bị BE abandon khi start lại.
+        const byVersion = new Map<number, SessionHistoryItemDto>();
+        for (const s of sessions || []) {
+          if (!isActive(s.status)) continue;
+          const prev = byVersion.get(s.scenarioVersionId);
+          if (!prev || new Date(s.startedAt).getTime() > new Date(prev.startedAt).getTime()) {
+            byVersion.set(s.scenarioVersionId, s);
+          }
+        }
+
+        const cards = [...byVersion.values()]
+          .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime())
+          .map((s) => ({
+            ...s,
+            scenarioTitle:
+              titleByVersion.get(s.scenarioVersionId) ||
+              `Kịch bản v${s.scenarioVersionId}`,
+          }));
+        setWorkspaceSessions(cards);
+      } catch {
+        if (!cancelled) setWorkspaceSessions([]);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [role, currentSessionId, workspaceEpoch]);
+
   return (
     <>
       <div
@@ -156,7 +225,7 @@ export function Sidebar({
       />
       <aside
         className={classNames(
-          "fixed inset-y-0 left-0 z-40 flex w-64 flex-col border-r border-slate/15 bg-white shadow-[8px_0_36px_rgba(16,42,67,0.04)] backdrop-blur-xl transition-transform lg:translate-x-0 font-sans",
+          "fixed inset-y-0 left-0 z-40 flex h-[100dvh] w-64 flex-col border-r border-slate/15 bg-white shadow-[8px_0_36px_rgba(16,42,67,0.04)] transition-transform lg:translate-x-0 font-sans",
           open ? "translate-x-0" : "-translate-x-full"
         )}
       >
@@ -217,11 +286,12 @@ export function Sidebar({
                       onClose();
                     }}
                     className={classNames(
-                      "group relative flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs font-semibold transition-all duration-150 cursor-pointer",
+                      "learner-nav-item group relative flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-xs font-semibold cursor-pointer",
                       isActive
-                        ? "bg-navy text-white shadow-2xs font-bold"
+                        ? "bg-navy text-white font-bold"
                         : "text-slate hover:bg-offwhite hover:text-navy"
                     )}
+                    data-active={isActive ? "true" : "false"}
                   >
                     {isActive && (
                       <span className="absolute inset-y-1.5 left-0 w-1 rounded-r-full bg-brass" />
@@ -229,7 +299,7 @@ export function Sidebar({
                     <span
                       className={classNames(
                         "grid h-6 w-6 shrink-0 place-items-center rounded-md transition-transform group-hover:scale-105",
-                        isActive ? "bg-white/20 text-amber-300" : "bg-slate-100 text-slate-600 group-hover:text-navy"
+                        isActive ? "bg-white/20 text-brass" : "bg-slate-100 text-slate-600 group-hover:text-navy"
                       )}
                     >
                       <Icon size={14} />
@@ -239,35 +309,88 @@ export function Sidebar({
                 );
               })}
 
-              {/* Active Scenario Quick Card */}
+              {/* Active sessions — mỗi kịch bản / phiên một thẻ riêng */}
               <div className="mt-3 pt-3 border-t border-slate/10">
-                <div className="px-1 mb-1.5 text-[10px] font-bold uppercase tracking-wider text-slate/70">
-                  Không gian kịch bản
+                <div className="px-1 mb-1.5 flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-slate/70">
+                    Không gian kịch bản
+                  </span>
+                  <span className="text-[9px] font-semibold text-slate/60">
+                    {workspaceSessions.length} đang làm
+                  </span>
                 </div>
-                <div className="rounded-xl border border-brass/30 bg-gradient-to-b from-brass/10 to-transparent p-2.5 shadow-2xs">
-                  <div className="flex items-center justify-between">
-                    <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-navy">
-                      <Sparkles size={11} className="text-brass" />{" "}
-                      {currentSessionId ? `Phiên #${currentSessionId}` : `Kịch bản #${currentScenarioVersionId ?? 1}`}
-                    </span>
-                    <span className="rounded bg-emerald-500/15 px-1.5 py-0.2 text-[8.5px] font-bold text-emerald-700 uppercase">
-                      {currentSessionId ? "Đang làm" : "Sẵn sàng"}
-                    </span>
-                  </div>
-                  <p className="mt-1 text-xs font-bold text-navy truncate">
-                    {currentSessionId ? "Phiên phỏng vấn thực chiến" : "Kho kịch bản doanh nghiệp"}
-                  </p>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      navigate(currentSessionId ? "simulation" : "scenarios");
-                      onClose();
-                    }}
-                    className="mt-2 flex h-7 w-full items-center justify-center gap-1.5 rounded-lg bg-navy text-[11px] font-bold text-white hover:bg-navy-light transition shadow-2xs cursor-pointer"
-                  >
-                    <span>{currentSessionId ? "Vào phiên kịch bản" : "Chọn kịch bản"}</span>
-                    <span aria-hidden="true">→</span>
-                  </button>
+
+                <div className="space-y-2 max-h-56 overflow-y-auto pr-0.5">
+                  {workspaceSessions.length === 0 ? (
+                    <div className="rounded-xl border border-slate/20 bg-mist/30 p-2.5 shadow-2xs">
+                      <p className="text-xs font-bold text-navy">Chưa có phiên đang làm</p>
+                      <p className="mt-0.5 text-[10px] text-slate/70">
+                        Chỉ hiện kịch bản Active/Submitted. Phiên đã nghiệm thu xem ở Hồ sơ → Lịch sử mô phỏng.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          navigate("scenarios");
+                          onClose();
+                        }}
+                        className="mt-2 flex h-7 w-full items-center justify-center gap-1.5 rounded-lg bg-navy text-[11px] font-bold text-white hover:bg-navy-light transition shadow-2xs cursor-pointer"
+                      >
+                        <span>Chọn kịch bản</span>
+                        <span aria-hidden="true">→</span>
+                      </button>
+                    </div>
+                  ) : (
+                    workspaceSessions.map((sess) => {
+                      const isCurrent = sess.id === currentSessionId;
+                      return (
+                        <div
+                          key={sess.id}
+                          className={classNames(
+                            "learner-surface rounded-xl border p-2.5 shadow-2xs",
+                            isCurrent
+                              ? "border-brass/50 bg-gradient-to-b from-brass/15 to-transparent"
+                              : "border-slate/15 bg-white"
+                          )}
+                        >
+                          <div className="flex items-center justify-between gap-1">
+                            <span className="flex items-center gap-1 text-[10px] font-bold uppercase tracking-wider text-navy">
+                              <Sparkles size={11} className="text-brass shrink-0" />
+                              Phiên #{sess.id}
+                            </span>
+                            <span className="rounded bg-emerald-500/15 px-1.5 py-0.2 text-[8.5px] font-bold text-emerald-700 uppercase shrink-0">
+                              Đang làm
+                            </span>
+                          </div>
+                          <p className="mt-1 text-xs font-bold text-navy leading-snug line-clamp-2" title={sess.scenarioTitle}>
+                            {sess.scenarioTitle}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setWorkspaceReturnRoute(null);
+                              setEventOpen(false);
+                              void openSessionWorkspace(
+                                sess.id,
+                                sess.scenarioVersionId,
+                                sess.scenarioTitle
+                              );
+                              navigate("simulation");
+                              onClose();
+                            }}
+                            className={classNames(
+                              "mt-2 flex h-7 w-full items-center justify-center gap-1.5 rounded-lg text-[11px] font-bold transition shadow-2xs cursor-pointer",
+                              isCurrent
+                                ? "bg-navy text-white hover:bg-navy-light"
+                                : "bg-slate-100 text-navy hover:bg-slate-200"
+                            )}
+                          >
+                            <span>{isCurrent ? "Tiếp tục phiên này" : "Chuyển sang phiên"}</span>
+                            <span aria-hidden="true">→</span>
+                          </button>
+                        </div>
+                      );
+                    })
+                  )}
                 </div>
               </div>
             </>
@@ -426,7 +549,7 @@ export function Sidebar({
               openSettings("profile");
               onClose();
             }}
-            title="Cài đặt tài khoản, API Key & Usage"
+            title={role === "learner" ? "Cài đặt tài khoản và API Key" : "Cài đặt tài khoản"}
             aria-label="Mở cài đặt"
             className="group flex h-9 w-full items-center gap-2.5 rounded-xl border border-slate/20 bg-white px-3 text-left text-xs font-bold text-navy shadow-2xs transition hover:border-navy/30 hover:bg-offwhite cursor-pointer"
           >

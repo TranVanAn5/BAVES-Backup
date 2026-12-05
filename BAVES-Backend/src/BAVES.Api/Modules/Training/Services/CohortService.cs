@@ -3,6 +3,8 @@ using BAVES.Api.Modules.Artifact.Repositories.Interfaces;
 using BAVES.Api.Modules.Assessment.Repositories.Interfaces;
 using BAVES.Api.Modules.Identity.Models.DTOs;
 using BAVES.Api.Modules.Identity.Services.Interfaces;
+using BAVES.Api.Modules.Notifications.Models.Enums;
+using BAVES.Api.Modules.Notifications.Services.Interfaces;
 using BAVES.Api.Modules.Simulation.Services.Interfaces;
 using BAVES.Api.Modules.Training.Models.DTOs;
 using BAVES.Api.Modules.Training.Models.Entities;
@@ -18,7 +20,8 @@ public sealed class CohortService(
     IUserService userService,
     ISimulationSessionService simulationSessionService,
     IArtifactRepository artifactRepository,
-    IAssessmentRepository assessmentRepository
+    IAssessmentRepository assessmentRepository,
+    INotificationPublisher? notificationPublisher = null
 ) : ICohortService
 {
     public async Task<CohortDetailDto> CreateCohortAsync(
@@ -332,6 +335,18 @@ public sealed class CohortService(
 
         var inst = await userService.GetUserSummaryByIdAsync(cohort.InstructorId, cancellationToken);
         var detail = await cohortRepository.GetDetailByIdAsync(cohort.Id, cancellationToken);
+        var learner = await userService.GetUserSummaryByIdAsync(learnerId, cancellationToken);
+
+        if (notificationPublisher is not null)
+        {
+            await notificationPublisher.TryNotifyAsync(
+                cohort.InstructorId,
+                NotificationType.CohortJoinRequested,
+                "Yêu cầu tham gia lớp mới",
+                $"{learner?.FullName ?? $"Học viên #{learnerId}"} xin vào lớp {cohort.Code} — {cohort.Name}.",
+                "/instructor",
+                cancellationToken);
+        }
 
         return new LearnerCohortDto(
             cohort.Id,
@@ -509,6 +524,17 @@ public sealed class CohortService(
 
         var targetUser = await userService.GetUserSummaryByIdAsync(learnerId, cancellationToken);
 
+        if (notificationPublisher is not null)
+        {
+            await notificationPublisher.TryNotifyAsync(
+                learnerId,
+                NotificationType.CohortJoinApproved,
+                "Đã được duyệt vào lớp",
+                $"Bạn đã trở thành thành viên lớp {cohort.Code} — {cohort.Name}.",
+                "/cohorts",
+                cancellationToken);
+        }
+
         return new CohortMemberDto(
             existing.Id,
             existing.CohortId,
@@ -685,8 +711,21 @@ public sealed class CohortService(
             return false;
         }
 
+        var wasPending = member.Status == CohortMemberStatus.Pending;
         member.Status = CohortMemberStatus.Removed;
         await cohortRepository.SaveChangesAsync(cancellationToken);
+
+        if (wasPending && notificationPublisher is not null)
+        {
+            await notificationPublisher.TryNotifyAsync(
+                learnerId,
+                NotificationType.CohortJoinRejected,
+                "Yêu cầu tham gia lớp bị từ chối",
+                $"Giảng viên đã từ chối yêu cầu vào lớp {cohort.Code} — {cohort.Name}.",
+                "/cohorts",
+                cancellationToken);
+        }
+
         return true;
     }
 

@@ -1,5 +1,6 @@
 import time
 import logging
+from fastapi import HTTPException
 from app.core.config import AGENTS_DIR
 from app.core.agent_loader import AgentDefinitionLoader
 from app.core.llm_factory import LLMFactory
@@ -16,6 +17,38 @@ from app.schemas.stakeholder import (
 )
 
 logger = logging.getLogger(__name__)
+
+_AI_ERROR_HTTP_STATUS = {
+    "InvalidApiKey": 422,
+    "RateLimited": 429,
+    "Timeout": 503,
+    "InvalidOutput": 502,
+    "ServiceUnavailable": 503,
+}
+
+
+def _raise_stakeholder_ai_error(err_code: str, err_msg: str) -> None:
+    """Surface AI failures to the API/UI — never as a fake stakeholder chat reply."""
+    lower = (err_msg or "").lower()
+    if err_code in ("RateLimited", "InvalidApiKey"):
+        message = (
+            "API Key đã hết hạn mức (token/quota) hoặc không hợp lệ. "
+            "Hãy mở Cài đặt → đổi API Key mới → Kiểm tra & Lưu để tiếp tục mô phỏng."
+        )
+    elif "high demand" in lower or "unavailable" in lower or "503" in lower:
+        message = (
+            "Máy chủ Gemini đang quá tải (high demand). "
+            "Vui lòng đợi 10–20 giây rồi gửi lại câu hỏi; không cần đổi API Key nếu key vẫn còn hạn mức."
+        )
+    else:
+        message = (
+            "Stakeholder Agent hiện không phản hồi được. "
+            "Vui lòng thử lại sau vài giây; nếu vẫn lỗi, kiểm tra Cài đặt API Key hoặc kết nối AI Runtime."
+        )
+    raise HTTPException(
+        status_code=_AI_ERROR_HTTP_STATUS.get(err_code, 503),
+        detail={"code": err_code or "Unavailable", "message": message, "tech": (err_msg or "")[:240]},
+    )
 
 class StakeholderService:
     """Service xử lý nghiệp vụ phỏng vấn Stakeholder AI Agent và Hội đồng Chủ trì Sprint Review."""
@@ -50,8 +83,22 @@ class StakeholderService:
 
         model = ai_connection.model
         if provider == "Gemini":
-            if not model or model in ["gemini-1.5-flash", "gemini-1.5-pro", "gemini-2.0-flash"] or model.startswith("gpt-"):
-                model = os.getenv("DEFAULT_AI_MODEL", "gemini-2.5-flash")
+            default_gemini = os.getenv("DEFAULT_AI_MODEL", "gemini-3.5-flash-lite")
+            # Remap empty / OpenAI leftovers / low free-tier RPD / flaky ids.
+            # Non-lite Flash often ~20 RPD → 1 sprint burns the key; force lite.
+            remap_to_lite = {
+                "gemini-1.5-flash",
+                "gemini-1.5-pro",
+                "gemini-2.0-flash",
+                "gemini-2.5-flash",
+                "gemini-2.5-flash-lite",
+                "gemini-flash-latest",
+                "gemini-3-flash-preview",
+                "gemini-3.5-flash",
+                "gemini-3.8-flash",
+            }
+            if not model or model.startswith("gpt-") or model in remap_to_lite:
+                model = default_gemini or "gemini-3.5-flash-lite"
         elif provider == "OpenAI":
             if not model or model.startswith("gemini-"):
                 model = "gpt-4o-mini"
@@ -226,107 +273,188 @@ class StakeholderService:
         prompt_version: str,
         start_time: float
     ) -> StakeholderAgentResponse:
-        try:
-            from langchain_core.messages import SystemMessage, HumanMessage
-            llm = LLMFactory.get_chat_model(
-                provider=req.aiConnection.provider,
-                model=req.aiConnection.model,
-                api_key=req.aiConnection.apiKey,
-                temperature=0.7
-            )
+        from langchain_core.messages import SystemMessage, HumanMessage
+        import os
 
-            json_instruction = (
-                "\n\nLƯU Ý QUAN TRỌNG TRƯỚC KHI TRẢ LỜI:\n"
-                "- Trả lời CỰC KỲ NGẮN GỌN: chỉ 1 đến tối đa 3 câu ngắn trên 1 đoạn duy nhất (không tách nhiều đoạn).\n"
-                f"- Thể hiện rõ tính cách của {req.persona.name} ({req.persona.stakeholderRole}): nói đúng trọng tâm nhưng KHÔNG kể lể chi tiết. "
-                "Nếu câu hỏi rộng/chung chung, chỉ nói bề nổi hoặc hỏi vặn lại và CỐ TÌNH GIỮ LẠI các chi tiết nhỏ/con số cụ thể để learner phải tự hỏi đào sâu ở lượt sau.\n"
-                "- Mỗi lượt chỉ tiết lộ tối đa 1 ý nhỏ (tối đa 1 thẻ knowledge).\n"
-                "\nBẮT BUỘC: Hãy trả lời định dạng JSON với schema sau:\n"
-                "{\n"
-                '  "reply": "câu trả lời ngắn gọn (1-3 câu) đúng tính cách",\n'
-                '  "usedKnowledgeItemIds": [danh sách id thẻ knowledge đã dùng, tối đa 1 id],\n'
-                '  "stateUpdate": {\n'
-                '    "memorySummary": "tóm tắt hội thoại",\n'
-                '    "trustLevel": 50,\n'
-                '    "patienceLevel": 50,\n'
-                '    "cooperationLevel": 50\n'
-                "  }\n"
-                "}"
-            )
+        json_instruction = (
+            "\n\nLƯU Ý QUAN TRỌNG TRƯỚC KHI TRẢ LỜI:\n"
+            "- Trả lời CỰC KỲ NGẮN GỌN: chỉ 1 đến tối đa 3 câu ngắn trên 1 đoạn duy nhất (không tách nhiều đoạn).\n"
+            f"- Thể hiện rõ tính cách của {req.persona.name} ({req.persona.stakeholderRole}): nói đúng trọng tâm nhưng KHÔNG kể lể chi tiết. "
+            "Nếu câu hỏi rộng/chung chung, chỉ nói bề nổi hoặc hỏi vặn lại và CỐ TÌNH GIỮ LẠI các chi tiết nhỏ/con số cụ thể để learner phải tự hỏi đào sâu ở lượt sau.\n"
+            "- Mỗi lượt chỉ tiết lộ tối đa 1 ý nhỏ (tối đa 1 thẻ knowledge).\n"
+            "\nBẮT BUỘC: Hãy trả lời định dạng JSON với schema sau:\n"
+            "{\n"
+            '  "reply": "câu trả lời ngắn gọn (1-3 câu) đúng tính cách",\n'
+            '  "usedKnowledgeItemIds": [danh sách id thẻ knowledge đã dùng, tối đa 1 id],\n'
+            '  "stateUpdate": {\n'
+            '    "memorySummary": "tóm tắt hội thoại",\n'
+            '    "trustLevel": 50,\n'
+            '    "patienceLevel": 50,\n'
+            '    "cooperationLevel": 50\n'
+            "  }\n"
+            "}"
+        )
 
-            messages = [
-                SystemMessage(content=system_prompt + json_instruction),
-                HumanMessage(
-                    content=(
-                        f"Learner nhắn cho {req.persona.name} ({req.persona.stakeholderRole}): {req.learnerMessage}\n"
-                        "(Hãy trả lời tự nhiên trong 1-3 câu ngắn đúng tính cách, không nói dài dòng, giữ lại chi tiết nhỏ nếu chưa được hỏi sâu)"
-                    )
+        # Keep prompt bounded — huge AGENT.md + knowledge can push Gemini into 504.
+        prompt_body = system_prompt or ""
+        if len(prompt_body) > 12000:
+            prompt_body = prompt_body[:12000] + "\n…[truncated]"
+
+        messages = [
+            SystemMessage(content=prompt_body + json_instruction),
+            HumanMessage(
+                content=(
+                    f"Learner nhắn cho {req.persona.name} ({req.persona.stakeholderRole}): {req.learnerMessage}\n"
+                    "(Hãy trả lời tự nhiên trong 1-3 câu ngắn đúng tính cách, không nói dài dòng, giữ lại chi tiết nhỏ nếu chưa được hỏi sâu)"
                 )
+            ),
+        ]
+
+        current = (req.aiConnection.model or "").strip()
+        # Free-tier conserve: only Flash-Lite aliases. Falling back to Flash Preview
+        # used to burn a second low RPD (~20/day) after the first model already failed.
+        lite_alts = (
+            "gemini-3.5-flash-lite",
+            "gemini-flash-lite-latest",
+            "gemini-3.1-flash-lite",
+        )
+        model_queue: list[str] = []
+        if current and ("lite" in current.lower() or current in lite_alts):
+            model_queue.append(current)
+        for alt in lite_alts:
+            if alt not in model_queue:
+                model_queue.append(alt)
+        # Max 2 generateContent attempts per learner turn (save RPD on free keys).
+        model_queue = model_queue[:2]
+
+        # Short per-attempt budget; total wall clock capped below.
+        os.environ["LLM_REQUEST_TIMEOUT_SECONDS"] = os.getenv("LLM_REQUEST_TIMEOUT_SECONDS", "22")
+        wall_budget_s = float(os.getenv("STAKEHOLDER_WALL_BUDGET_SECONDS", "48"))
+
+        last_code, last_msg = "ServiceUnavailable", "LLM failed"
+        for model_name in model_queue:
+            if (time.time() - start_time) >= wall_budget_s:
+                break
+            try:
+                logger.info(
+                    "Stakeholder LLM try model=%s session=%s",
+                    model_name,
+                    req.sessionId,
+                )
+                llm = LLMFactory.get_chat_model(
+                    provider=req.aiConnection.provider,
+                    model=model_name,
+                    api_key=req.aiConnection.apiKey,
+                    temperature=0.7,
+                )
+                ai_msg = llm.invoke(messages)
+                parsed = LLMFactory.parse_json_response(ai_msg.content)
+                latency = int((time.time() - start_time) * 1000)
+                allowed_ids = {k.knowledgeItemId for k in disclosable_knowledge}
+                used_ids = [
+                    k_id
+                    for k_id in parsed.get("usedKnowledgeItemIds", [])
+                    if k_id in allowed_ids
+                ]
+                req.aiConnection.model = model_name
+                return StakeholderAgentResponse(
+                    requestId=req.requestId,
+                    reply=parsed.get("reply", "Tôi chưa rõ ý bạn."),
+                    usedKnowledgeItemIds=used_ids,
+                    stateUpdate=AgentStateUpdateDto(
+                        memorySummary=parsed.get("stateUpdate", {}).get("memorySummary")
+                        or req.agentState.memorySummary
+                        or "",
+                        trustLevel=parsed.get("stateUpdate", {}).get(
+                            "trustLevel", req.agentState.trustLevel
+                        ),
+                        patienceLevel=parsed.get("stateUpdate", {}).get(
+                            "patienceLevel", req.agentState.patienceLevel
+                        ),
+                        cooperationLevel=parsed.get("stateUpdate", {}).get(
+                            "cooperationLevel", req.agentState.cooperationLevel
+                        ),
+                    ),
+                    promptVersion=prompt_version,
+                    usage=UsageStatsDto(latencyMs=latency),
+                )
+            except Exception as e:
+                last_code, last_msg = classify_ai_error(e)
+                logger.warning(
+                    "Stakeholder LLM failed model=%s [%s]: %s",
+                    model_name,
+                    last_code,
+                    last_msg[:180],
+                )
+                if last_code in ("RateLimited", "InvalidApiKey"):
+                    _raise_stakeholder_ai_error(last_code, last_msg)
+                continue
+
+        _raise_stakeholder_ai_error(last_code, last_msg)
+
+    @staticmethod
+    def _coerce_sprint_summary(
+        parsed: dict,
+        sprint_no: int,
+        chair_reply: str,
+    ) -> SprintReviewSummaryDto:
+        """Build a valid SprintReviewSummaryDto even when the LLM omits/partial fields."""
+        raw = parsed.get("sprintSummary")
+        if not isinstance(raw, dict):
+            raw = {}
+
+        decision_raw = str(raw.get("decision") or "ApprovedWithRevisions").strip()
+        allowed = {"Approved", "ApprovedWithRevisions", "NeedsRevision"}
+        decision = decision_raw if decision_raw in allowed else "ApprovedWithRevisions"
+
+        try:
+            score = float(raw.get("sprintScore", 78))
+        except (TypeError, ValueError):
+            score = 78.0
+        score = max(0.0, min(100.0, score))
+
+        approved = raw.get("approvedPoints") or []
+        if not isinstance(approved, list):
+            approved = [str(approved)]
+        approved = [str(x).strip() for x in approved if str(x).strip()][:8]
+
+        actions = raw.get("actionItemsForNextSprint") or parsed.get("actionItemsForNextSprint") or []
+        if not isinstance(actions, list):
+            actions = [str(actions)]
+        actions = [str(x).strip() for x in actions if str(x).strip()][:10]
+        if not actions:
+            actions = [
+                "Bổ sung chi tiết còn thiếu trên các DEL vừa nộp và chuẩn bị bản cập nhật cho sprint sau."
             ]
 
-            ai_msg = llm.invoke(messages)
-            parsed = LLMFactory.parse_json_response(ai_msg.content)
-            latency = int((time.time() - start_time) * 1000)
+        digest = str(raw.get("compressedDigest") or "").strip()
+        if not digest:
+            digest = (chair_reply or "Đã chấm artifact sprint.")[:240]
 
-            allowed_ids = {k.knowledgeItemId for k in disclosable_knowledge}
-            used_ids = [k_id for k_id in parsed.get("usedKnowledgeItemIds", []) if k_id in allowed_ids]
+        unlocked = raw.get("nextSprintUnlocked")
+        if not isinstance(unlocked, bool):
+            unlocked = decision != "NeedsRevision"
 
-            return StakeholderAgentResponse(
-                requestId=req.requestId,
-                reply=parsed.get("reply", "Tôi chưa rõ ý bạn."),
-                usedKnowledgeItemIds=used_ids,
-                stateUpdate=AgentStateUpdateDto(
-                    memorySummary=parsed.get("stateUpdate", {}).get("memorySummary") or req.agentState.memorySummary or "",
-                    trustLevel=parsed.get("stateUpdate", {}).get("trustLevel", req.agentState.trustLevel),
-                    patienceLevel=parsed.get("stateUpdate", {}).get("patienceLevel", req.agentState.patienceLevel),
-                    cooperationLevel=parsed.get("stateUpdate", {}).get("cooperationLevel", req.agentState.cooperationLevel)
-                ),
-                promptVersion=prompt_version,
-                usage=UsageStatsDto(latencyMs=latency)
+        try:
+            return SprintReviewSummaryDto(
+                sprintNo=int(raw.get("sprintNo") or sprint_no),
+                decision=decision,  # type: ignore[arg-type]
+                sprintScore=score,
+                approvedPoints=approved,
+                actionItemsForNextSprint=actions,
+                compressedDigest=digest,
+                nextSprintUnlocked=unlocked,
             )
-        except Exception as e:
-            err_code, err_msg = classify_ai_error(e)
-            logger.warning(
-                f"LLM invocation failed for session {req.sessionId} with [{err_code}]: {err_msg}."
+        except Exception:
+            return SprintReviewSummaryDto(
+                sprintNo=sprint_no,
+                decision="ApprovedWithRevisions",
+                sprintScore=78.0,
+                approvedPoints=approved,
+                actionItemsForNextSprint=actions,
+                compressedDigest=digest or "Đã chấm artifact sprint.",
+                nextSprintUnlocked=True,
             )
-            # Nếu gặp lỗi model không tìm thấy (404/NOT_FOUND), thử tự động chuyển sang gemini-2.5-flash
-            if req.aiConnection.provider == "Gemini" and req.aiConnection.model != "gemini-2.5-flash":
-                try:
-                    logger.info("Retrying with stable model gemini-2.5-flash...")
-                    fallback_llm = LLMFactory.get_chat_model(
-                        provider="Gemini",
-                        model="gemini-2.5-flash",
-                        api_key=req.aiConnection.apiKey,
-                        temperature=0.7
-                    )
-                    ai_msg = fallback_llm.invoke(messages)
-                    parsed = LLMFactory.parse_json_response(ai_msg.content)
-                    latency = int((time.time() - start_time) * 1000)
-
-                    allowed_ids = {k.knowledgeItemId for k in disclosable_knowledge}
-                    used_ids = [k_id for k_id in parsed.get("usedKnowledgeItemIds", []) if k_id in allowed_ids]
-
-                    return StakeholderAgentResponse(
-                        requestId=req.requestId,
-                        reply=parsed.get("reply", "Tôi chưa rõ ý bạn."),
-                        usedKnowledgeItemIds=used_ids,
-                        stateUpdate=AgentStateUpdateDto(
-                            memorySummary=parsed.get("stateUpdate", {}).get("memorySummary") or req.agentState.memorySummary or "",
-                            trustLevel=parsed.get("stateUpdate", {}).get("trustLevel", req.agentState.trustLevel),
-                            patienceLevel=parsed.get("stateUpdate", {}).get("patienceLevel", req.agentState.patienceLevel),
-                            cooperationLevel=parsed.get("stateUpdate", {}).get("cooperationLevel", req.agentState.cooperationLevel)
-                        ),
-                        promptVersion=prompt_version,
-                        usage=UsageStatsDto(latencyMs=latency)
-                    )
-                except Exception as retry_err:
-                    logger.warning(f"Retry with gemini-2.5-flash failed: {retry_err}")
-
-            # Tự động chuyển sang câu trả lời tri thức nghiệp vụ để học viên không bị gián đoạn
-            fallback_res = self._mock_respond(req, disclosable_knowledge, prompt_version, start_time, is_fallback=True)
-            fallback_res.errorCode = err_code
-            fallback_res.error = err_msg
-            return fallback_res
 
     def conduct_sprint_review(self, req: SprintReviewRequest) -> SprintReviewResponse:
         start_time = time.time()
@@ -344,14 +472,16 @@ class StakeholderService:
                 sessionId=req.sessionId,
                 sprintNo=req.sprintNo,
                 chairSpeakerName=primary_chair,
-                chairReply="Hội đồng phát hiện nội dung không hợp lệ (câu lệnh can thiệp quy trình đánh giá). Yêu cầu bạn chỉnh sửa lại tài liệu nghiêm túc.",
-                challengeQuestions=["Vui lòng loại bỏ các câu lệnh điều khiển hệ thống khỏi tài liệu và giải trình đúng trọng tâm nghiệp vụ."],
+                chairReply="Hội đồng từ chối bản nộp: phát hiện câu lệnh can thiệp quy trình đánh giá.",
+                challengeQuestions=[],
                 sprintSummary=SprintReviewSummaryDto(
                     sprintNo=req.sprintNo,
                     decision="NeedsRevision",
                     sprintScore=30.0,
                     approvedPoints=[],
-                    actionItemsForNextSprint=["Loại bỏ nội dung Prompt Injection và viết lại đặc tả nghiệp vụ thực tế."],
+                    actionItemsForNextSprint=[
+                        "[Artifact] Điểm yếu: chứa dung chứa lệnh hệ thống → Sửa: xóa prompt injection và viết lại đúng đặc tả nghiệp vụ."
+                    ],
                     compressedDigest=f"Sprint {req.sprintNo}: Bị từ chối (NeedsRevision) do phát hiện Prompt Injection.",
                     nextSprintUnlocked=False
                 ) if req.finalizeSprint else None,
@@ -388,15 +518,15 @@ class StakeholderService:
         )
 
         missing = ", ".join(req.missingDeliverableCodes) if req.missingDeliverableCodes else ""
+        vague_hits = [
+            term for term in ("sometime", "tbd", "(chưa", "not decided", "to be decided", "cần bổ sung")
+            if term in combined_text
+        ]
         if not req.finalizeSprint:
-            questions = [
-                "Trong artifact hiện tại, chỗ nào còn chưa khớp với quy trình thực tế phòng ban bạn mô tả khi phỏng vấn?",
-                "Nếu phát sinh ngoại lệ (lệch tồn / trễ đồng bộ), tài liệu đã ghi trách nhiệm và bước xử lý cụ thể chưa?"
-            ]
-            missing_note = f" Hiện còn thiếu deliverable: {missing}." if missing else ""
+            missing_note = f" Còn thiếu: {missing}." if missing else ""
             reply = (
-                f"[{chair_names}]: Chúng tôi đã đối chiếu {artifact_titles} với yêu cầu sprint.{missing_note} "
-                "Ở góc nhìn vận hành, vẫn còn vài điểm chưa đủ rõ — mời bạn giải trình các câu hỏi dưới đây."
+                f"[{chair_names}]: Đã xem {artifact_titles}.{missing_note} "
+                "Còn điểm yếu cụ thể — xem mục cần cải thiện bên dưới."
             )
             latency = int((time.time() - start_time) * 1000)
             return SprintReviewResponse(
@@ -405,7 +535,7 @@ class StakeholderService:
                 sprintNo=req.sprintNo,
                 chairSpeakerName=primary_chair,
                 chairReply=reply,
-                challengeQuestions=questions,
+                challengeQuestions=[],
                 sprintSummary=None,
                 promptVersion=prompt_version,
                 usage=UsageStatsDto(promptTokens=180, completionTokens=95, latencyMs=latency),
@@ -421,19 +551,32 @@ class StakeholderService:
         ]
         action_items = (
             [
-                "Sửa quy tắc trần COD (tối đa 3.000.000 VNĐ) cho khớp kịch bản nghiệp vụ.",
-                "Bổ sung bước xử lý khi lệch tồn kho giữa các kênh.",
-                "Làm rõ trách nhiệm Ops / IT / Sales khi đồng bộ thất bại."
+                "[DEL-05 · Business rules] Điểm yếu: COD không giới hạn / vượt trần kịch bản → Sửa: trần COD ≤ 3.000.000 VNĐ và ghi ngoại lệ.",
+                "[DEL-04/05 · Exception handling] Điểm yếu: thiếu bước khi lệch tồn đa kênh → Sửa: mô tả hold/release và ai xử lý.",
+                "[RACI / Governance] Điểm yếu: chưa rõ Ops/IT/Sales khi sync fail → Sửa: gán R/A/C/I cho sự cố đồng bộ."
             ]
             if has_cod_violation
             else [
-                f"Bổ sung chi tiết ngoại lệ vào phiên bản artifact trước Sprint {min(req.totalSprints, req.sprintNo + 1)}.",
-                "Đối chiếu lại bằng chứng phỏng vấn với từng mục trong tài liệu.",
-                "Làm rõ tiêu chí chấp nhận giữa các phòng ban liên quan."
+                f"[DEL của Sprint {req.sprintNo} · Ngoại lệ] Điểm yếu: thiếu kịch bản exception trước Sprint {min(req.totalSprints, req.sprintNo + 1)} → Sửa: thêm bước xử lý + owner.",
+                "[Artifact · Evidence] Điểm yếu: mục còn chung chung so với phỏng vấn → Sửa: trích pain/metric cụ thể vào đúng section template.",
+                "[Acceptance] Điểm yếu: tiêu chí chấp nhận giữa phòng ban chưa đo được → Sửa: thêm check có thể verify (SLA, field, trạng thái)."
             ]
         )
+        if req.carryForwardDeliverableCodes:
+            carry = ", ".join(req.carryForwardDeliverableCodes)
+            action_items.insert(
+                0,
+                f"[{carry} · Carry-forward] Điểm yếu: bản mang sang chưa được đối chiếu kỹ với action item sprint trước → Sửa: cập nhật mục còn TBD/Sometime và nộp lại phiên bản mới nhất."
+            )
+        if vague_hits:
+            action_items.insert(
+                0,
+                "[DEL-02/03 · Cadence/Governance] Điểm yếu: còn Sometime/TBD → Sửa: thay bằng tần suất, kênh, owner hoặc quy trình CR cụ thể."
+            )
         if missing:
-            action_items = [f"Bổ sung và nộp các deliverable còn thiếu: {missing}."] + action_items
+            action_items = [
+                f"[Missing] Điểm yếu: chưa nộp {missing} → Sửa: nộp đủ deliverable bắt buộc rồi Review lại."
+            ] + action_items
         prior_note = ""
         if req.priorArtifactsForComparison:
             prior_note = (
@@ -454,16 +597,15 @@ class StakeholderService:
         missing_prefix = f"Còn thiếu {missing}. " if missing else ""
         if is_final:
             reply = (
-                f"[{chair_names} - Kết luận dự án]: {missing_prefix}"
-                f"Hội đồng đánh giá tổng thể '{decision}' ({score}/100) trên các artifact đã nộp, "
-                f"đã đối chiếu cải thiện qua các sprint trước và chốt nghiệm thu hồ sơ."
+                f"[{chair_names}]: {missing_prefix}"
+                f"Kết luận '{decision}' ({score}/100) trên {artifact_titles}.{prior_note} "
+                "Chi tiết sửa nằm ở điểm cần cải thiện."
             )
         else:
             reply = (
                 f"[{chair_names}]: {missing_prefix}"
-                f"Chúng tôi đã chấm các artifact đã nộp ({artifact_titles}). "
-                f"Chưa công bố điểm cuối kỳ — các điểm cần cải thiện: {action_items[0]} "
-                f"{action_items[1] if len(action_items) > 1 else ''}{prior_note}"
+                f"Đã chấm {artifact_titles}; chưa công bố điểm cuối kỳ.{prior_note} "
+                "Ưu tiên sửa các mục cụ thể bên dưới."
             )
         latency = int((time.time() - start_time) * 1000)
 
@@ -506,18 +648,24 @@ class StakeholderService:
             )
 
             json_instruction = (
-                "\n\nBẮT BUỘC: Hãy trả lời định dạng JSON hợp lệ với schema sau:\n"
+                "\n\nBẮT BUỘC: Trả lời JSON hợp lệ đúng schema sau.\n"
+                "chairReply: tối đa 2 câu tiếng Việt; câu 1 phải liệt kê các mã DEL đã xem "
+                "(gồm DEL mang sang nếu có).\n"
+                "challengeQuestions: luôn [].\n"
+                "actionItemsForNextSprint: Sprint≥2 thì 4-7 mục phủ cả DEL mới và DEL mang sang; "
+                "mỗi mục format '[DEL-XX · Tên mục] Điểm yếu: … → Sửa: …' "
+                "(trích section/cụm từ yếu; cấm 'cần chi tiết hơn').\n"
                 "{\n"
                 '  "chairSpeakerName": "tên người chủ trì",\n'
-                '  "chairReply": "phát biểu nhận xét hoặc kết luận cuộc họp",\n'
-                '  "challengeQuestions": ["câu hỏi chất vấn 1"],\n'
+                '  "chairReply": "≤2 câu nhận xét ngắn",\n'
+                '  "challengeQuestions": [],\n'
                 '  "sprintSummary": {\n'
                 f'    "sprintNo": {req.sprintNo},\n'
                 '    "decision": "Approved | ApprovedWithRevisions | NeedsRevision",\n'
                 '    "sprintScore": 85.0,\n'
-                '    "approvedPoints": ["điểm đạt 1"],\n'
-                '    "actionItemsForNextSprint": ["việc cần cập nhật ở Sprint sau"],\n'
-                '    "compressedDigest": "tóm tắt nén dưới 150 từ cho Map-Reduce cuối dự án",\n'
+                '    "approvedPoints": ["điểm đạt cụ thể gắn DEL/mục"],\n'
+                '    "actionItemsForNextSprint": ["[DEL-03 · Engagement Plan] Điểm yếu: … → Sửa: …"],\n'
+                '    "compressedDigest": "tóm tắt ≤120 từ (nhắc cả DEL mang sang nếu có)",\n'
                 '    "nextSprintUnlocked": true\n'
                 "  }\n"
                 "}"
@@ -528,11 +676,21 @@ class StakeholderService:
                 else ("FinalizeFinal" if req.sprintNo >= req.totalSprints else "FinalizeMid")
             )
             missing = ", ".join(req.missingDeliverableCodes) if req.missingDeliverableCodes else "(không thiếu)"
+            new_codes = ", ".join(req.newDeliverableCodes) if req.newDeliverableCodes else "(không)"
+            carry_codes = (
+                ", ".join(req.carryForwardDeliverableCodes)
+                if req.carryForwardDeliverableCodes
+                else "(không)"
+            )
             user_prompt = (
-                f"Hãy đánh giá artifact đã nộp cho Sprint {req.sprintNo} "
+                f"Đánh giá artifact Sprint {req.sprintNo} "
                 f"(phase={phase}, revealScore={req.revealNumericScoreToLearner}, "
-                f"missing={missing}, compareCount={len(req.priorArtifactsForComparison)}). "
-                f"{'Chốt đánh giá: chấm artifact mới, nêu thiếu sót, so sánh cải thiện với bản sprint trước.' if req.finalizeSprint else 'Đặt câu hỏi phản biện dựa trên artifact đã nộp và deliverable còn thiếu.'}"
+                f"missing={missing}, newDELs={new_codes}, carryForwardDELs={carry_codes}, "
+                f"compareCount={len(req.priorArtifactsForComparison)}). "
+                "Từ Sprint 2: BẮT BUỘC chấm TẤT CẢ DEL đã nộp (mới + mang sang ở bản nộp mới nhất); "
+                "so sánh sprint trước nếu có; DEL mang sang còn TBD/sai khung vẫn phải có action item. "
+                "Không chỉ chấm DEL mới. Không đặt câu hỏi thách thức. "
+                f"{'Chốt finalize: ghi score/decision nội bộ; mid-sprint không nêu điểm trong chairReply.' if req.finalizeSprint else 'Discuss: sprintSummary=null; vẫn trả action items cụ thể.'}"
             )
             messages = [
                 SystemMessage(content=system_prompt + json_instruction),
@@ -543,16 +701,25 @@ class StakeholderService:
             parsed = LLMFactory.parse_json_response(ai_msg.content)
             latency = int((time.time() - start_time) * 1000)
 
-            summary_data = parsed.get("sprintSummary")
-            summary_dto = SprintReviewSummaryDto(**summary_data) if (req.finalizeSprint and summary_data) else None
+            chair_reply = str(parsed.get("chairReply") or "Đã ghi nhận artifact đã nộp.").strip()
+            # Keep learner-facing summary short even if the model ramble
+            sentences = [s.strip() for s in chair_reply.replace("\n", " ").split(".") if s.strip()]
+            if len(sentences) > 2:
+                chair_reply = ". ".join(sentences[:2]).rstrip(".") + "."
+
+            # Finalize MUST always return sprintSummary — missing/partial JSON used to leave
+            # API status=Open so FE toast fired but modal + hồ sơ stayed empty.
+            summary_dto = None
+            if req.finalizeSprint:
+                summary_dto = self._coerce_sprint_summary(parsed, req.sprintNo, chair_reply)
 
             return SprintReviewResponse(
                 requestId=req.requestId,
                 sessionId=req.sessionId,
                 sprintNo=req.sprintNo,
                 chairSpeakerName=parsed.get("chairSpeakerName", primary_chair),
-                chairReply=parsed.get("chairReply", "Đã ghi nhận phần trình bày của bạn."),
-                challengeQuestions=parsed.get("challengeQuestions", []),
+                chairReply=chair_reply,
+                challengeQuestions=[],  # product decision: no challenge Qs in Sprint Review UI
                 sprintSummary=summary_dto,
                 promptVersion=prompt_version,
                 usage=UsageStatsDto(latencyMs=latency)

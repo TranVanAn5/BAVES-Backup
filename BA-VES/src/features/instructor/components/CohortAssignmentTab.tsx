@@ -1,18 +1,18 @@
 import { useState, useEffect } from "react";
 import {
   CheckCircle2,
-  Clock,
   Plus,
   Users,
   X,
   Edit3,
-  BarChart3,
   Trash2,
   Loader2,
-  BookOpen,
-  Lock,
-  Unlock,
+  Copy,
+  KeyRound,
+  RefreshCw,
+  LogIn,
 } from "lucide-react";
+import { PageHeader } from "../../../components/common/PageHeader";
 import { Card } from "../../../components/ui/Card";
 import { Button } from "../../../components/ui/Button";
 import { Badge } from "../../../components/ui/Badge";
@@ -24,15 +24,15 @@ import {
   CreateCohortPayload,
   UpdateCohortPayload,
 } from "../../../services/cohortService";
+import { systemConfirm } from "../../../utils/systemConfirm";
 import {
   assignmentService,
   CreateAssignmentPayload,
   UpdateAssignmentPayload,
 } from "../../../services/assignmentService";
 import { assessmentService, type RubricDetailDto } from "../../../services/assessmentService";
-import { CohortMembersModal } from "./CohortMembersModal";
-import { CohortAnalyticsModal } from "./CohortAnalyticsModal";
-import { AssignmentGradebookModal } from "./AssignmentGradebookModal";
+import { catalogService } from "../../../services/catalogService";
+import { CohortClassroomPage } from "./CohortClassroomPage";
 import { useApp } from "../../../contexts/AppContext";
 
 interface CohortAssignmentTabProps {
@@ -64,11 +64,7 @@ export function CohortAssignmentTab({
   const [isSubmittingEditAssign, setIsSubmittingEditAssign] = useState(false);
 
   // Selected for modals
-  const [selectedCohortForMembers, setSelectedCohortForMembers] = useState<{ id: string | number; code: string; name: string } | null>(null);
-  const [selectedCohortForAnalytics, setSelectedCohortForAnalytics] = useState<{ id: string | number; code: string; name: string } | null>(null);
-  const [selectedAssignmentForGradebook, setSelectedAssignmentForGradebook] = useState<{ id: string | number; title: string; cohortName?: string } | null>(null);
-
-  const [selectedCohortFilter, setSelectedCohortFilter] = useState<string>("all");
+  const [classroomCohort, setClassroomCohort] = useState<CohortItem | null>(null);
   const [toastMessage, setToastMessage] = useState<string | null>(null);
   const [isSubmittingCohort, setIsSubmittingCohort] = useState(false);
   const [isSubmittingAssign, setIsSubmittingAssign] = useState(false);
@@ -104,6 +100,21 @@ export function CohortAssignmentTab({
     endDate: "",
     studentsCount: 0,
   });
+  const [createdInviteCode, setCreatedInviteCode] = useState<string | null>(null);
+
+  const generateInviteCode = () => {
+    const suffix = Math.random().toString(36).slice(2, 6).toUpperCase();
+    return `BA-${suffix}`;
+  };
+
+  const copyInviteCode = async (code: string) => {
+    try {
+      await navigator.clipboard.writeText(code);
+      showToast(`Đã sao chép mã mời ${code}`);
+    } catch {
+      showToast(`Mã mời: ${code}`);
+    }
+  };
 
   const [editCohortForm, setEditCohortForm] = useState({
     code: "",
@@ -142,22 +153,44 @@ export function CohortAssignmentTab({
   const refreshAssignments = async () => {
     try {
       const apiAssignments = await assignmentService.getAssignments();
-      if (apiAssignments) {
-        const mapped: AssignmentItem[] = apiAssignments.map((a) => ({
+      if (!apiAssignments) return;
+
+      const titles = new Map<number, string>();
+      await Promise.all(
+        [...new Set(apiAssignments.map((item) => item.scenarioVersionId))].map(async (versionId) => {
+          try {
+            const context = await catalogService.getScenarioContext(versionId);
+            if (context.scenarioTitle?.trim()) {
+              titles.set(versionId, context.scenarioTitle.trim());
+              return;
+            }
+          } catch {
+            /* thử tên kịch bản đã tải ở màn giảng viên */
+          }
+          const known = scenarios.find(
+            (scenario) => parseInt(scenario.id.replace(/\D/g, ""), 10) === versionId
+          );
+          if (known?.scenarioTitle?.trim()) titles.set(versionId, known.scenarioTitle.trim());
+        })
+      );
+
+      const mapped: AssignmentItem[] = apiAssignments.map((a) => {
+        const scenarioName = titles.get(a.scenarioVersionId) || a.title;
+        return {
           id: `asg-${a.id}`,
-          title: a.title,
+          title: scenarioName,
           cohortId: `coh-${a.cohortId ?? 1}`,
           cohortName: a.cohortCode ?? a.cohortName ?? "Lớp BA",
           scenarioVersionId: `scen-${a.scenarioVersionId}`,
-          scenarioTitle: `Kịch bản tình huống #${a.scenarioVersionId}`,
+          scenarioTitle: scenarioName,
           deadline: a.dueAt ? new Date(a.dueAt).toLocaleDateString("vi-VN") : "Chưa đặt hạn",
           attemptLimit: a.maxAttempts ?? 2,
           submissionsCount: 0,
           totalStudents: 0,
           status: a.status === "Active" || a.status === 2 ? "active" : "closed",
-        }));
-        setLocalAssignments(mapped);
-      }
+        };
+      });
+      setLocalAssignments(mapped);
     } catch (e) {
       console.warn("Could not fetch assignments from API:", e);
     }
@@ -165,12 +198,12 @@ export function CohortAssignmentTab({
 
   useEffect(() => {
     refreshCohorts();
-    refreshAssignments();
+    void refreshAssignments();
     assessmentService
       .getRubrics()
       .then((list) => setRubrics(list || []))
       .catch(() => setRubrics([]));
-  }, []);
+  }, [scenarios]);
 
   const showToast = (msg: string) => {
     setToastMessage(msg);
@@ -384,16 +417,17 @@ export function CohortAssignmentTab({
 
       onAddCohort(newCohort);
       setLocalCohorts((prev) => [newCohort, ...prev]);
-      showToast(`Tạo thành công lớp học ${newCohort.code} (POST /api/cohorts)!`);
-      setShowNewCohortModal(false);
+      setCreatedInviteCode(res.code);
+      showToast(`Đã tạo lớp ${newCohort.code}. Gửi mã này cho học viên để họ xin vào lớp.`);
     } catch (err: any) {
       console.warn("API error creating cohort, saving locally:", err);
+      const code = cohortForm.code.toUpperCase().trim();
       const newCohort: CohortItem = {
         id: `coh-${Date.now()}`,
-        code: cohortForm.code.toUpperCase().trim(),
+        code,
         name: cohortForm.name.trim(),
         instructorName: cohortForm.instructorName,
-        studentsCount: cohortForm.studentsCount || 30,
+        studentsCount: 0,
         activeAssignmentsCount: 0,
         completionRate: 0,
         averageScore: 0,
@@ -402,8 +436,8 @@ export function CohortAssignmentTab({
       };
       onAddCohort(newCohort);
       setLocalCohorts((prev) => [newCohort, ...prev]);
-      showToast(`Đã tạo lớp học mới ${newCohort.code}!`);
-      setShowNewCohortModal(false);
+      setCreatedInviteCode(code);
+      showToast(`Đã tạo lớp ${code}. Gửi mã này cho học viên để họ xin vào lớp.`);
     } finally {
       setIsSubmittingCohort(false);
       setCohortForm({
@@ -492,7 +526,13 @@ export function CohortAssignmentTab({
   };
 
   const handleDeleteCohort = async (cohId: string, cohCode: string) => {
-    if (!window.confirm(`Bạn có chắc chắn muốn xóa lớp học ${cohCode}? Mọi dữ liệu lớp sẽ bị gỡ bỏ.`)) {
+    if (
+      !(await systemConfirm(`Bạn có chắc chắn muốn xóa lớp học ${cohCode}? Mọi dữ liệu lớp sẽ bị gỡ bỏ.`, {
+        title: "Xóa lớp học",
+        confirmLabel: "Xóa lớp",
+        tone: "error",
+      }))
+    ) {
       return;
     }
     const numericId = parseInt(cohId.replace(/\D/g, ""), 10) || 1;
@@ -507,9 +547,9 @@ export function CohortAssignmentTab({
     }
   };
 
-  const filteredAssignments = localAssignments.filter((a) =>
-    selectedCohortFilter === "all" ? true : a.cohortId === selectedCohortFilter
-  );
+  const classAssignments = classroomCohort
+    ? localAssignments.filter((item) => item.cohortId === classroomCohort.id)
+    : [];
 
   return (
     <div className="space-y-6">
@@ -521,34 +561,51 @@ export function CohortAssignmentTab({
         </div>
       )}
 
-      {/* Thanh Tiêu Đề & Nút Thao Tác */}
-      <div className="reveal-up flex flex-col gap-4 rounded-2xl border border-sky-200/80 bg-gradient-to-r from-sky-50 via-white to-white p-5 shadow-[0_8px_24px_rgba(3,105,161,0.05)] sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h2 className="flex items-center gap-2 text-base font-bold text-navy">
-            Danh sách lớp
-            <Badge tone="navy">{localCohorts.length}</Badge>
-          </h2>
-          <p className="text-xs text-slate">Thành viên, bài giao và tiến độ.</p>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <Button
-            variant="secondary"
-            size="sm"
-            onClick={() => setShowNewCohortModal(true)}
-            className="gap-1.5 border-sky-200 bg-white text-xs font-bold text-sky-900 hover:bg-sky-50"
-          >
-            <Users size={15} /> Tạo lớp
-          </Button>
-          <Button
-            size="sm"
-            onClick={() => setShowNewAssignModal(true)}
-            className="gap-1.5 bg-sky-700 text-xs font-bold text-white hover:bg-sky-800"
-          >
-            <Plus size={15} /> Giao bài
-          </Button>
-        </div>
-      </div>
+      {classroomCohort ? (
+        <CohortClassroomPage
+          cohort={classroomCohort}
+          assignments={classAssignments}
+          onBack={() => setClassroomCohort(null)}
+          onEditAssignment={(asg) => void handleOpenEditAssignment(asg)}
+          onToggleAssignment={(asg) => void handleToggleAssignmentStatus(asg)}
+        />
+      ) : (
+        <>
+      <PageHeader
+        eyebrow="Giảng viên"
+        title="Lớp học"
+        description="Quản lý lớp và giao bài tập."
+        actions={
+          <>
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => {
+                setCreatedInviteCode(null);
+                setCohortForm((prev) => ({
+                  ...prev,
+                  code: prev.code || generateInviteCode(),
+                  name: "",
+                  description: "",
+                  startDate: "",
+                  endDate: "",
+                }));
+                setShowNewCohortModal(true);
+              }}
+              className="gap-1.5 border-sky-200 bg-white text-xs font-bold text-sky-900 hover:bg-sky-50"
+            >
+              <Users size={15} /> Tạo lớp
+            </Button>
+            <Button
+              size="sm"
+              onClick={() => setShowNewAssignModal(true)}
+              className="gap-1.5 bg-sky-700 text-xs font-bold text-white hover:bg-sky-800"
+            >
+              <Plus size={15} /> Giao bài
+            </Button>
+          </>
+        }
+      />
 
       {/* Danh Sách Các Lớp Học */}
       <div className="reveal-up reveal-delay-1 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -589,6 +646,28 @@ export function CohortAssignmentTab({
               <h3 className="mt-2 line-clamp-1 text-sm font-bold text-navy">{coh.name}</h3>
               <p className="text-[11px] text-slate">Phụ trách: {coh.instructorName}</p>
 
+              <div className="mt-3 rounded-xl border border-amber-200/80 bg-amber-50/60 px-3 py-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[10px] font-bold uppercase text-amber-900/70">Mã mời học viên</span>
+                    <strong className="mt-0.5 block font-mono text-sm font-extrabold tracking-wide text-navy">
+                      {coh.code}
+                    </strong>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void copyInviteCode(coh.code)}
+                    className="inline-flex items-center gap-1 rounded-lg border border-amber-300 bg-white px-2 py-1 text-[10px] font-bold text-amber-900 hover:bg-amber-100"
+                    title="Sao chép mã mời"
+                  >
+                    <Copy size={12} /> Sao chép
+                  </button>
+                </div>
+                <p className="mt-1 text-[10px] text-amber-900/70">
+                  Học viên nhập mã này ở mục Lớp học để gửi yêu cầu tham gia.
+                </p>
+              </div>
+
               <div className="mt-3 grid grid-cols-2 gap-2 rounded-xl border border-sky-100 bg-sky-50/50 p-3 text-xs">
                 <div>
                   <span className="text-[10px] font-bold uppercase text-slate">Sĩ số lớp</span>
@@ -612,130 +691,20 @@ export function CohortAssignmentTab({
             </div>
 
             {/* Quick Action Buttons on Card */}
-            <div className="mt-4 pt-3 border-t border-[#e2e9ef] flex gap-2">
+            <div className="mt-4 border-t border-[#e2e9ef] pt-3">
               <Button
-                variant="secondary"
                 size="sm"
-                onClick={() => setSelectedCohortForMembers(coh)}
-                className="flex-1 gap-1 text-[11px] py-1 text-[#2f638c] border-[#2f638c]/30 hover:bg-[#eaf1f7]"
+                onClick={() => setClassroomCohort(coh)}
+                className="w-full gap-1.5 bg-sky-700 text-[11px] font-bold text-white hover:bg-sky-800"
               >
-                <Users size={13} /> Học viên
-                {(coh.pendingRequestCount || 0) > 0 && (
-                  <span className="ml-1 rounded-full bg-amber-500 px-1.5 py-0.2 text-[10px] font-bold text-white">
-                    {coh.pendingRequestCount}
-                  </span>
-                )}
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                onClick={() => setSelectedCohortForAnalytics(coh)}
-                className="flex-1 gap-1 text-[11px] py-1 text-[#2d7b60] border-[#2d7b60]/30 hover:bg-[#f0f9f4]"
-              >
-                <BarChart3 size={13} /> Phân tích
+                <LogIn size={13} /> Vào lớp
               </Button>
             </div>
           </Card>
         ))}
       </div>
-
-      {/* Bảng Các Đề Bài Đang Giao */}
-      <Card className="reveal-up reveal-delay-2 overflow-hidden border-sky-200/80 shadow-[0_8px_24px_rgba(3,105,161,0.05)]">
-        <div className="flex flex-col gap-3 border-b border-sky-100 bg-gradient-to-r from-sky-50 to-white p-5 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <h3 className="text-sm font-bold text-navy">
-              Bài đã giao ({filteredAssignments.length})
-            </h3>
-            <p className="text-xs text-slate">Theo dõi nộp bài và sổ điểm.</p>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate">Lọc lớp:</span>
-            <select
-              value={selectedCohortFilter}
-              onChange={(e) => setSelectedCohortFilter(e.target.value)}
-              className="rounded-xl border border-sky-200 bg-white px-3 py-1.5 text-xs font-bold text-navy outline-none"
-            >
-              <option value="all">Tất cả lớp</option>
-              {localCohorts.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.code} - {c.name}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        <div className="divide-y divide-sky-100/80">
-          {filteredAssignments.map((asg) => {
-            const submissionPercent = Math.round((asg.submissionsCount / asg.totalStudents) * 100);
-            return (
-              <div
-                key={asg.id}
-                className="instructor-queue-row flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between"
-              >
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <span className="font-mono text-[10px] font-bold text-[#2f638c] bg-[#eaf1f7] px-2 py-0.5 rounded">
-                      {asg.cohortName}
-                    </span>
-                    <Badge tone={asg.status === "active" ? "green" : "amber"}>
-                      {asg.status === "active" ? "Đang mở nhận bài" : "Đã khóa bài"}
-                    </Badge>
-                  </div>
-                  <h4 className="text-xs font-bold text-[#132d49]">{asg.title}</h4>
-                  <p className="text-[11px] text-[#667d93]">
-                    Kịch bản áp dụng: <span className="font-semibold text-[#132d49]">{asg.scenarioTitle}</span>
-                  </p>
-                  <div className="flex flex-wrap gap-3 text-[11px] text-[#8291a1] pt-1">
-                    <span className="flex items-center gap-1">
-                      <Clock size={13} /> Hạn chót: {asg.deadline}
-                    </span>
-                    <span>•</span>
-                    <span>Được làm tối đa: {asg.attemptLimit} lần</span>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-4 sm:shrink-0">
-                  <div className="w-32 text-right">
-                    <div className="text-[11px] text-[#667d93]">
-                      Đã nộp: <strong className="text-[#132d49]">{asg.submissionsCount}/{asg.totalStudents} bạn</strong>
-                    </div>
-                    <div className="mt-1">
-                      <ProgressBar value={submissionPercent} />
-                    </div>
-                  </div>
-
-                  <div className="flex items-center gap-1.5">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() => setSelectedAssignmentForGradebook(asg)}
-                      className="gap-1.5 text-xs text-[#2f638c] border-[#2f638c]/30 hover:bg-[#eaf1f7]"
-                    >
-                      <BookOpen size={13} /> Sổ điểm
-                    </Button>
-                    <button
-                      onClick={() => void handleOpenEditAssignment(asg)}
-                      title="Sửa bài giao"
-                      className="rounded-lg p-1.5 text-[#667d93] transition-colors hover:bg-[#f0f4f8] hover:text-[#132d49]"
-                    >
-                      <Edit3 size={15} />
-                    </button>
-                    <button
-                      onClick={() => handleToggleAssignmentStatus(asg)}
-                      title={asg.status === "active" ? "Khóa nhận bài (Close)" : "Mở nhận bài (Publish)"}
-                      className="rounded-lg p-1.5 text-[#667d93] hover:text-[#132d49] hover:bg-[#f0f4f8] transition-colors"
-                    >
-                      {asg.status === "active" ? <Lock size={15} /> : <Unlock size={15} />}
-                    </button>
-                  </div>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      </Card>
+        </>
+      )}
 
       {/* Modal: Giao Đề Bài Mới */}
       {showNewAssignModal && (
@@ -996,98 +965,148 @@ export function CohortAssignmentTab({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#132d49]/50 p-4 backdrop-blur-xs">
           <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-[#d9e4ec]">
             <div className="flex items-center justify-between border-b border-[#e2e9ef] pb-3">
-              <h3 className="text-sm font-bold text-[#132d49]">Tạo lớp</h3>
+              <h3 className="text-sm font-bold text-[#132d49]">
+                {createdInviteCode ? "Lớp đã tạo — gửi mã mời" : "Tạo lớp"}
+              </h3>
               <button
-                onClick={() => setShowNewCohortModal(false)}
+                onClick={() => {
+                  setShowNewCohortModal(false);
+                  setCreatedInviteCode(null);
+                }}
                 className="text-[#667d93] hover:text-[#132d49]"
               >
                 <X size={18} />
               </button>
             </div>
 
-            <form onSubmit={handleCreateCohort} className="mt-4 space-y-3">
-              <div className="grid grid-cols-2 gap-3">
+            {createdInviteCode ? (
+              <div className="mt-4 space-y-4">
+                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-4 text-center">
+                  <p className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-emerald-800">
+                    <KeyRound size={13} /> Mã mời học viên
+                  </p>
+                  <p className="mt-2 font-mono text-2xl font-extrabold tracking-[0.12em] text-navy">
+                    {createdInviteCode}
+                  </p>
+                  <p className="mt-2 text-[11px] leading-relaxed text-emerald-900/80">
+                    Gửi mã này cho học viên. Họ vào mục <strong>Lớp học</strong>, nhập mã → hệ thống gửi yêu cầu
+                    tham gia để bạn duyệt — không cần nhập từng email.
+                  </p>
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    type="button"
+                    className="gap-1.5"
+                    onClick={() => void copyInviteCode(createdInviteCode)}
+                  >
+                    <Copy size={13} /> Sao chép mã
+                  </Button>
+                  <Button
+                    size="sm"
+                    type="button"
+                    onClick={() => {
+                      setShowNewCohortModal(false);
+                      setCreatedInviteCode(null);
+                    }}
+                  >
+                    Đóng
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={handleCreateCohort} className="mt-4 space-y-3">
+                <div className="rounded-xl border border-sky-100 bg-sky-50/60 px-3 py-2 text-[11px] text-sky-950/80">
+                  Tạo <strong>mã mời</strong> để học viên tự nhập và gửi yêu cầu vào lớp. Bạn chỉ cần duyệt yêu cầu,
+                  không phải add từng email.
+                </div>
+
                 <div>
-                  <label className="block text-xs font-bold text-[#132d49] mb-1">Mã lớp *</label>
+                  <label className="mb-1 block text-xs font-bold text-[#132d49]">Mã mời lớp *</label>
+                  <div className="flex gap-2">
+                    <input
+                      required
+                      placeholder="VD: BA-OMNI-A"
+                      value={cohortForm.code}
+                      onChange={(e) =>
+                        setCohortForm({ ...cohortForm, code: e.target.value.toUpperCase() })
+                      }
+                      className="w-full rounded-xl border border-[#d9e4ec] p-2 font-mono text-xs text-[#132d49] outline-none uppercase"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setCohortForm({ ...cohortForm, code: generateInviteCode() })}
+                      className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-[#d9e4ec] bg-white px-2.5 text-[10px] font-bold text-slate hover:bg-mist/70"
+                      title="Tạo mã ngẫu nhiên"
+                    >
+                      <RefreshCw size={12} /> Tạo mã
+                    </button>
+                  </div>
+                  <p className="mt-1 text-[10px] text-slate">
+                    Học viên sẽ nhập đúng mã này ở trang Lớp học để xin tham gia.
+                  </p>
+                </div>
+
+                <div>
+                  <label className="mb-1 block text-xs font-bold text-[#132d49]">Tên lớp học *</label>
                   <input
                     required
-                    placeholder="VD: BA-04"
-                    value={cohortForm.code}
-                    onChange={(e) => setCohortForm({ ...cohortForm, code: e.target.value })}
-                    className="w-full rounded-xl border border-[#d9e4ec] p-2 text-xs text-[#132d49] outline-none font-mono"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-bold text-[#132d49] mb-1">Sĩ số dự kiến</label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={100}
-                    value={cohortForm.studentsCount}
-                    onChange={(e) => setCohortForm({ ...cohortForm, studentsCount: parseInt(e.target.value) || 30 })}
-                    className="w-full rounded-xl border border-[#d9e4ec] p-2 text-xs text-[#132d49] outline-none text-center"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[#132d49] mb-1">Tên lớp học *</label>
-                <input
-                  required
-                  placeholder="VD: Lớp Phân tích Nghiệp vụ Bán lẻ Đa kênh"
-                  value={cohortForm.name}
-                  onChange={(e) => setCohortForm({ ...cohortForm, name: e.target.value })}
-                  className="w-full rounded-xl border border-[#d9e4ec] p-2 text-xs text-[#132d49] outline-none"
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-bold text-[#132d49] mb-1">Mô tả lớp học</label>
-                <textarea
-                  rows={2}
-                  placeholder="Mô tả mục tiêu đào tạo của lớp..."
-                  value={cohortForm.description}
-                  onChange={(e) => setCohortForm({ ...cohortForm, description: e.target.value })}
-                  className="w-full rounded-xl border border-[#d9e4ec] p-2 text-xs text-[#132d49] outline-none"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-bold text-[#132d49] mb-1">Ngày bắt đầu</label>
-                  <input
-                    type="date"
-                    value={cohortForm.startDate}
-                    onChange={(e) => setCohortForm({ ...cohortForm, startDate: e.target.value })}
+                    placeholder="VD: Lớp Phân tích Nghiệp vụ Bán lẻ Đa kênh"
+                    value={cohortForm.name}
+                    onChange={(e) => setCohortForm({ ...cohortForm, name: e.target.value })}
                     className="w-full rounded-xl border border-[#d9e4ec] p-2 text-xs text-[#132d49] outline-none"
                   />
                 </div>
+
                 <div>
-                  <label className="block text-xs font-bold text-[#132d49] mb-1">Ngày kết thúc</label>
-                  <input
-                    type="date"
-                    value={cohortForm.endDate}
-                    onChange={(e) => setCohortForm({ ...cohortForm, endDate: e.target.value })}
+                  <label className="mb-1 block text-xs font-bold text-[#132d49]">Mô tả lớp học</label>
+                  <textarea
+                    rows={2}
+                    placeholder="Mô tả mục tiêu đào tạo của lớp..."
+                    value={cohortForm.description}
+                    onChange={(e) => setCohortForm({ ...cohortForm, description: e.target.value })}
                     className="w-full rounded-xl border border-[#d9e4ec] p-2 text-xs text-[#132d49] outline-none"
                   />
                 </div>
-              </div>
 
-              <div className="flex justify-end gap-2 pt-2 border-t border-[#e2e9ef]">
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  type="button"
-                  onClick={() => setShowNewCohortModal(false)}
-                >
-                  Hủy
-                </Button>
-                <Button size="sm" type="submit" disabled={isSubmittingCohort} className="gap-1.5">
-                  {isSubmittingCohort ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
-                  Tạo Lớp
-                </Button>
-              </div>
-            </form>
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-[#132d49]">Ngày bắt đầu</label>
+                    <input
+                      type="date"
+                      value={cohortForm.startDate}
+                      onChange={(e) => setCohortForm({ ...cohortForm, startDate: e.target.value })}
+                      className="w-full rounded-xl border border-[#d9e4ec] p-2 text-xs text-[#132d49] outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-bold text-[#132d49]">Ngày kết thúc</label>
+                    <input
+                      type="date"
+                      value={cohortForm.endDate}
+                      onChange={(e) => setCohortForm({ ...cohortForm, endDate: e.target.value })}
+                      className="w-full rounded-xl border border-[#d9e4ec] p-2 text-xs text-[#132d49] outline-none"
+                    />
+                  </div>
+                </div>
+
+                <div className="flex justify-end gap-2 border-t border-[#e2e9ef] pt-2">
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    type="button"
+                    onClick={() => setShowNewCohortModal(false)}
+                  >
+                    Hủy
+                  </Button>
+                  <Button size="sm" type="submit" disabled={isSubmittingCohort} className="gap-1.5">
+                    {isSubmittingCohort ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
+                    Tạo lớp & mã mời
+                  </Button>
+                </div>
+              </form>
+            )}
           </div>
         </div>
       )}
@@ -1158,27 +1177,6 @@ export function CohortAssignmentTab({
         </div>
       )}
 
-      {/* Modal: Quản Lý Thành Viên Lớp Học (Cohort Members) */}
-      <CohortMembersModal
-        isOpen={!!selectedCohortForMembers}
-        onClose={() => setSelectedCohortForMembers(null)}
-        cohort={selectedCohortForMembers}
-        onMembersUpdated={refreshCohorts}
-      />
-
-      {/* Modal: Báo Cáo Phân Tích Lớp Học (Cohort Analytics) */}
-      <CohortAnalyticsModal
-        isOpen={!!selectedCohortForAnalytics}
-        onClose={() => setSelectedCohortForAnalytics(null)}
-        cohort={selectedCohortForAnalytics}
-      />
-
-      {/* Modal: Sổ Điểm Bài Tập (Assignment Gradebook) */}
-      <AssignmentGradebookModal
-        isOpen={!!selectedAssignmentForGradebook}
-        onClose={() => setSelectedAssignmentForGradebook(null)}
-        assignment={selectedAssignmentForGradebook}
-      />
     </div>
   );
 }

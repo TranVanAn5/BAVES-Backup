@@ -4,8 +4,11 @@ using BAVES.Api.Modules.Artifact.Models.Enums;
 using BAVES.Api.Modules.Artifact.Models.Requests;
 using BAVES.Api.Modules.Artifact.Repositories.Interfaces;
 using BAVES.Api.Modules.Artifact.Services.Interfaces;
+using BAVES.Api.Modules.Notifications.Models.Enums;
+using BAVES.Api.Modules.Notifications.Services.Interfaces;
 using BAVES.Api.Modules.Simulation.Models.Enums;
 using BAVES.Api.Modules.Simulation.Services.Interfaces;
+using BAVES.Api.Modules.Training.Repositories.Interfaces;
 using BAVES.Api.Shared.Exceptions;
 using ArtifactEntity = BAVES.Api.Modules.Artifact.Models.Entities.Artifact;
 
@@ -13,7 +16,10 @@ namespace BAVES.Api.Modules.Artifact.Services;
 
 public sealed class ArtifactService(
     IArtifactRepository artifactRepository,
-    ISimulationSessionService simulationSessionService
+    ISimulationSessionService simulationSessionService,
+    IAssignmentRepository? assignmentRepository = null,
+    ICohortRepository? cohortRepository = null,
+    INotificationPublisher? notificationPublisher = null
 ) : IArtifactService
 {
     // ─────────── TEMPLATES ───────────
@@ -378,7 +384,8 @@ public sealed class ArtifactService(
             return null;
         }
 
-        if (session.Status != SessionStatus.Active)
+        // Cho phép nộp khi Active hoặc sau nghiệm thu (Completed) để gắn bài vào báo cáo BABOK.
+        if (session.Status is SessionStatus.Abandoned)
         {
             throw new InvalidOperationException($"Không thể nộp bài khi session đang ở trạng thái {session.Status}.");
         }
@@ -405,6 +412,35 @@ public sealed class ArtifactService(
             SubmittedAt = DateTimeOffset.UtcNow
         };
 
-        return await artifactRepository.CreateSubmissionAsync(submission, cancellationToken);
+        var created = await artifactRepository.CreateSubmissionAsync(submission, cancellationToken);
+
+        if (notificationPublisher is not null && session.AssignmentId is int assignmentId
+            && assignmentRepository is not null)
+        {
+            var assignment = await assignmentRepository.GetEntityByIdAsync(assignmentId, cancellationToken);
+            var recipientIds = new HashSet<int>();
+            if (assignment is not null)
+            {
+                recipientIds.Add(assignment.AssignedByUserId);
+                if (assignment.CohortId is int cohortId && cohortRepository is not null)
+                {
+                    var cohort = await cohortRepository.GetEntityByIdAsync(cohortId, cancellationToken);
+                    if (cohort is not null)
+                    {
+                        recipientIds.Add(cohort.InstructorId);
+                    }
+                }
+            }
+
+            await notificationPublisher.TryNotifyManyAsync(
+                recipientIds,
+                NotificationType.SubmissionReceived,
+                "Có bài nộp mới từ học viên",
+                $"Học viên đã nộp bài trong phiên #{sessionId} (submission #{created.Id}).",
+                "/instructor",
+                cancellationToken);
+        }
+
+        return created;
     }
 }

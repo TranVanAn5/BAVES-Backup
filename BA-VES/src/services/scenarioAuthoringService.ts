@@ -227,6 +227,9 @@ export interface ScenarioReviewQueueItemDto {
   reviewComment?: string | null;
   reviewedAt?: string | null;
   reviewedByUserId?: number | null;
+  applicationId?: number;
+  applicationName?: string | null;
+  industryName?: string | null;
 }
 
 export interface UpdateScenarioDefinitionPayload {

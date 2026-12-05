@@ -431,10 +431,11 @@ def test_sprint_review_meeting_discussion_and_finalize():
     assert res_qna.status_code == 200
     data_qna = res_qna.json()
     assert data_qna["sprintNo"] == 3
-    assert len(data_qna["challengeQuestions"]) > 0
+    assert data_qna["challengeQuestions"] == []
     assert data_qna["sprintSummary"] is None
+    assert data_qna["chairReply"]
 
-    # Phase 2: BA giải trình xong, Chủ trì chốt Biên bản Kết luận Sprint 3 & tạo compressedDigest
+    # Phase 2: Finalize sprint — concrete action items, no challenge questions
     payload_finalize = {
         **payload_discussion,
         "requestId": "sprint-rev-s3-final",
@@ -444,11 +445,13 @@ def test_sprint_review_meeting_discussion_and_finalize():
     res_fin = client.post("/v1/stakeholder/sprint-review", headers=HEADERS, json=payload_finalize)
     assert res_fin.status_code == 200
     data_fin = res_fin.json()
+    assert data_fin["challengeQuestions"] == []
     assert data_fin["sprintSummary"] is not None
     assert data_fin["sprintSummary"]["decision"] == "ApprovedWithRevisions"
     assert data_fin["sprintSummary"]["nextSprintUnlocked"] is True
     assert len(data_fin["sprintSummary"]["compressedDigest"]) > 20
-    print("PASS: /v1/stakeholder/sprint-review (Interactive Q&A + Finalize Sprint Digest)")
+    assert len(data_fin["sprintSummary"]["actionItemsForNextSprint"]) >= 1
+    print("PASS: /v1/stakeholder/sprint-review (concise feedback + Finalize Sprint Digest)")
 
 def test_assessment_map_reduce_project_final():
     payload_final = {

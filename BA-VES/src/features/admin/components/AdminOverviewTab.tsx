@@ -1,12 +1,12 @@
+import { useEffect, useState } from "react";
 import {
   ArrowRight,
   Award,
   Building2,
-  Cpu,
+  CreditCard,
   Layers3,
   RefreshCw,
   Server,
-  ShieldCheck,
   Users,
 } from "lucide-react";
 import { Card } from "../../../components/ui/Card";
@@ -16,7 +16,8 @@ import type { UserProfile } from "../../../services/authService";
 import type { IndustryItem, ApplicationItem, ScenarioItem } from "../../../services/catalogService";
 import type { BabokTaskDto } from "../../../services/assessmentService";
 import type { CohortSummaryDto } from "../../../services/cohortService";
-import type { AuditLogItem } from "../adminData";
+import { commerceService, type AdminPaymentOrderDto } from "../../../services/commerceService";
+import { formatVnd, paymentStatusLabel } from "./AdminPaymentsTab";
 import {
   isAdminRole,
   isExpertRole,
@@ -31,11 +32,7 @@ interface AdminOverviewTabProps {
   scenarios: ScenarioItem[];
   babokTasks: BabokTaskDto[];
   cohorts: CohortSummaryDto[];
-  auditLogs: AuditLogItem[];
   healthStatus: { healthy: boolean; latencyMs: number | null };
-  aiConfigured: boolean;
-  aiProvider?: string | null;
-  aiModel?: string | null;
   onSelectTab: (tabId: string) => void;
   onRefresh: () => void;
   refreshing?: boolean;
@@ -48,11 +45,7 @@ export function AdminOverviewTab({
   scenarios,
   babokTasks,
   cohorts,
-  auditLogs,
   healthStatus,
-  aiConfigured,
-  aiProvider,
-  aiModel,
   onSelectTab,
   onRefresh,
   refreshing = false,
@@ -70,6 +63,28 @@ export function AdminOverviewTab({
   const pendingJoins = cohorts.reduce((acc, c) => acc + (c.pendingRequestCount || 0), 0);
 
   const babokAreas = new Set(babokTasks.map((t) => t.knowledgeAreaCode).filter(Boolean)).size;
+  const [recentOrders, setRecentOrders] = useState<AdminPaymentOrderDto[]>([]);
+  const [paidRevenue, setPaidRevenue] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    commerceService
+      .getAdminPayments({ page: 1, pageSize: 4 })
+      .then((result) => {
+        if (cancelled) return;
+        setRecentOrders(result.items || []);
+        setPaidRevenue(result.summary?.paidRevenue || 0);
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setRecentOrders([]);
+          setPaidRevenue(0);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [refreshing]);
 
   const attentionItems = [
     !healthStatus.healthy
@@ -87,13 +102,6 @@ export function AdminOverviewTab({
           label: `${draftScenarios} kịch bản chưa xuất bản`,
           action: () => onSelectTab("domains"),
           tone: "brass" as const,
-        }
-      : null,
-    !aiConfigured
-      ? {
-          label: "Chưa cấu hình kết nối AI (BYOK)",
-          action: () => onSelectTab("ai"),
-          tone: "sky" as const,
         }
       : null,
     pendingJoins > 0
@@ -404,60 +412,23 @@ export function AdminOverviewTab({
         </Card>
       </section>
 
-      <section className="reveal-up reveal-delay-3 grid gap-4 lg:grid-cols-2">
-        <Card className="overflow-hidden border-sky-200/70 p-0 shadow-[0_8px_24px_rgba(3,105,161,0.05)]">
-          <div className="flex items-center justify-between gap-3 border-b border-sky-100 bg-gradient-to-r from-sky-50 to-white px-5 py-3.5">
-            <div className="flex items-center gap-2.5">
-              <span className="grid h-8 w-8 place-items-center rounded-lg bg-sky-100 text-sky-800">
-                <Cpu size={15} />
-              </span>
-              <div>
-                <h3 className="text-sm font-bold text-navy">Kết nối AI</h3>
-                <p className="text-[11px] text-sky-900/70">BYOK cho đánh giá & mô phỏng</p>
-              </div>
-            </div>
-            <Button
-              variant="secondary"
-              onClick={() => onSelectTab("ai")}
-              className="h-8 gap-1 border-sky-200 bg-white px-2.5 text-[11px] font-bold text-sky-900 hover:bg-sky-50"
-            >
-              Cấu hình <ArrowRight size={12} />
-            </Button>
-          </div>
-          <div className="space-y-3 p-5">
-            <div className="rounded-xl border border-sky-100 bg-white/80 px-4 py-3">
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-bold text-navy">Trạng thái</span>
-                <Badge tone={aiConfigured ? "green" : "amber"}>
-                  {aiConfigured ? "Đã cấu hình" : "Chưa cấu hình"}
-                </Badge>
-              </div>
-              <p className="mt-2 text-[11px] text-slate">
-                Provider: <strong className="text-navy">{aiProvider || "—"}</strong>
-                {" · "}
-                Model: <strong className="text-navy">{aiModel || "—"}</strong>
-              </p>
-            </div>
-            <p className="text-[11px] leading-5 text-slate">
-              Admin cấu hình khóa API dùng chung hoặc hướng dẫn giảng viên dùng BYOK riêng theo phiên.
-            </p>
-          </div>
-        </Card>
-
+      <section className="reveal-up reveal-delay-3">
         <Card className="overflow-hidden border-navy/15 p-0 shadow-[0_8px_24px_rgba(16,42,67,0.05)]">
           <div className="flex items-center justify-between gap-3 border-b border-navy/10 bg-gradient-to-r from-mist/70 to-white px-5 py-3.5">
             <div className="flex items-center gap-2.5">
               <span className="grid h-8 w-8 place-items-center rounded-lg bg-navy/10 text-navy">
-                <ShieldCheck size={15} />
+                <CreditCard size={15} />
               </span>
               <div>
-                <h3 className="text-sm font-bold text-navy">Nhật ký phiên</h3>
-                <p className="text-[11px] text-slate">{auditLogs.length} thao tác trong phiên này</p>
+                <h3 className="text-sm font-bold text-navy">Thanh toán gần đây</h3>
+                <p className="text-[11px] text-slate">
+                  Doanh thu {formatVnd(paidRevenue)} · {recentOrders.length} đơn mới
+                </p>
               </div>
             </div>
             <Button
               variant="secondary"
-              onClick={() => onSelectTab("audit")}
+              onClick={() => onSelectTab("payments")}
               className="h-8 gap-1 border-navy/20 bg-white px-2.5 text-[11px] font-bold text-navy hover:bg-mist/50"
             >
               Xem tất cả <ArrowRight size={12} />
@@ -465,23 +436,25 @@ export function AdminOverviewTab({
           </div>
 
           <div className="divide-y divide-navy/8">
-            {auditLogs.length > 0 ? (
-              auditLogs.slice(0, 4).map((log) => (
-                <div key={log.id} className="instructor-queue-row px-5 py-3.5">
+            {recentOrders.length > 0 ? (
+              recentOrders.map((order) => (
+                <div key={order.id} className="instructor-queue-row px-5 py-3.5">
                   <div className="flex items-center justify-between gap-2">
-                    <strong className="text-xs font-bold text-navy">{log.action}</strong>
-                    <span className="font-mono text-[10px] text-slate">{log.timestamp}</span>
+                    <strong className="text-xs font-bold text-navy">
+                      {order.learnerName || `Học viên #${order.userId}`}
+                    </strong>
+                    <span className="font-mono text-[10px] text-slate">{formatVnd(order.amount, order.currency)}</span>
                   </div>
                   <p className="mt-1 text-[11px] text-slate">
-                    <span className="font-semibold text-navy">{log.actor}</span> → {log.target}
+                    {order.planName} · {paymentStatusLabel(order.status)}
                   </p>
                 </div>
               ))
             ) : (
               <div className="px-5 py-10 text-center">
-                <p className="text-xs font-semibold text-navy">Chưa có thao tác</p>
+                <p className="text-xs font-semibold text-navy">Chưa có đơn thanh toán</p>
                 <p className="mt-1 text-[11px] text-slate">
-                  Thay đổi quyền / khóa tài khoản sẽ hiện tại đây.
+                  Đơn học viên mua gói sẽ hiện tại đây.
                 </p>
               </div>
             )}

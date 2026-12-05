@@ -55,6 +55,9 @@ namespace BAVES.Api.Modules.Analysis.Data.Migrations
                     b.Property<string>("MetadataJson")
                         .HasColumnType("nvarchar(max)");
 
+                    b.Property<int?>("ParentAnalysisItemId")
+                        .HasColumnType("int");
+
                     b.Property<string>("Priority")
                         .HasMaxLength(40)
                         .HasColumnType("nvarchar(40)");
@@ -80,6 +83,8 @@ namespace BAVES.Api.Modules.Analysis.Data.Migrations
 
                     b.HasIndex("CreatedByUserId");
 
+                    b.HasIndex("ParentAnalysisItemId");
+
                     b.HasIndex("SessionId");
 
                     b.HasIndex("SessionId", "Code")
@@ -90,45 +95,8 @@ namespace BAVES.Api.Modules.Analysis.Data.Migrations
                     b.ToTable("AnalysisItems", "analysis", t =>
                         {
                             t.HasCheckConstraint("CK_AnalysisItems_MetadataJson", "[MetadataJson] IS NULL OR ISJSON([MetadataJson]) = 1");
-                        });
-                });
 
-            modelBuilder.Entity("BAVES.Api.Modules.Analysis.Models.Entities.AnalysisItemRelation", b =>
-                {
-                    b.Property<int>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("int");
-
-                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<int>("Id"));
-
-                    b.Property<DateTimeOffset>("CreatedAt")
-                        .HasPrecision(3)
-                        .HasColumnType("datetimeoffset(3)");
-
-                    b.Property<string>("Notes")
-                        .HasColumnType("nvarchar(max)");
-
-                    b.Property<string>("RelationshipType")
-                        .IsRequired()
-                        .HasMaxLength(40)
-                        .HasColumnType("nvarchar(40)");
-
-                    b.Property<int>("SourceAnalysisItemId")
-                        .HasColumnType("int");
-
-                    b.Property<int>("TargetAnalysisItemId")
-                        .HasColumnType("int");
-
-                    b.HasKey("Id");
-
-                    b.HasIndex("TargetAnalysisItemId");
-
-                    b.HasIndex("SourceAnalysisItemId", "TargetAnalysisItemId", "RelationshipType")
-                        .IsUnique();
-
-                    b.ToTable("AnalysisItemRelations", "analysis", t =>
-                        {
-                            t.HasCheckConstraint("CK_AnalysisItemRelations_NoSelfLink", "[SourceAnalysisItemId] <> [TargetAnalysisItemId]");
+                            t.HasCheckConstraint("CK_AnalysisItems_NoSelfParent", "[ParentAnalysisItemId] IS NULL OR [ParentAnalysisItemId] <> [Id]");
                         });
                 });
 
@@ -167,23 +135,14 @@ namespace BAVES.Api.Modules.Analysis.Data.Migrations
                     b.ToTable("MessageEvidenceLinks", "analysis");
                 });
 
-            modelBuilder.Entity("BAVES.Api.Modules.Analysis.Models.Entities.AnalysisItemRelation", b =>
+            modelBuilder.Entity("BAVES.Api.Modules.Analysis.Models.Entities.AnalysisItem", b =>
                 {
-                    b.HasOne("BAVES.Api.Modules.Analysis.Models.Entities.AnalysisItem", "SourceAnalysisItem")
-                        .WithMany("SourceAnalysisItemAnalysisItemRelations")
-                        .HasForeignKey("SourceAnalysisItemId")
-                        .OnDelete(DeleteBehavior.NoAction)
-                        .IsRequired();
+                    b.HasOne("BAVES.Api.Modules.Analysis.Models.Entities.AnalysisItem", "ParentAnalysisItem")
+                        .WithMany("ChildAnalysisItems")
+                        .HasForeignKey("ParentAnalysisItemId")
+                        .OnDelete(DeleteBehavior.NoAction);
 
-                    b.HasOne("BAVES.Api.Modules.Analysis.Models.Entities.AnalysisItem", "TargetAnalysisItem")
-                        .WithMany("TargetAnalysisItemAnalysisItemRelations")
-                        .HasForeignKey("TargetAnalysisItemId")
-                        .OnDelete(DeleteBehavior.NoAction)
-                        .IsRequired();
-
-                    b.Navigation("SourceAnalysisItem");
-
-                    b.Navigation("TargetAnalysisItem");
+                    b.Navigation("ParentAnalysisItem");
                 });
 
             modelBuilder.Entity("BAVES.Api.Modules.Analysis.Models.Entities.MessageEvidenceLink", b =>
@@ -199,11 +158,9 @@ namespace BAVES.Api.Modules.Analysis.Data.Migrations
 
             modelBuilder.Entity("BAVES.Api.Modules.Analysis.Models.Entities.AnalysisItem", b =>
                 {
+                    b.Navigation("ChildAnalysisItems");
+
                     b.Navigation("MessageEvidenceLinks");
-
-                    b.Navigation("SourceAnalysisItemAnalysisItemRelations");
-
-                    b.Navigation("TargetAnalysisItemAnalysisItemRelations");
                 });
 #pragma warning restore 612, 618
         }

@@ -6,14 +6,12 @@ using BAVES.Api.Modules.Scenario.Models.DTOs;
 using BAVES.Api.Modules.Scenario.Models.Enums;
 using BAVES.Api.Modules.Scenario.Services;
 using BAVES.Api.Modules.Scenario.Services.Interfaces;
-using BAVES.Api.Modules.Training.Services.Interfaces;
 
 namespace BAVES.Api.Modules.Content.Services;
 
 public sealed class ContentReadService(
     IContentReadRepository repository,
-    IScenarioCatalogService scenarioCatalog,
-    IAssignmentService assignmentService) : IContentReadService
+    IScenarioCatalogService scenarioCatalog) : IContentReadService
 {
     public async Task<IReadOnlyList<IndustryDto>> GetIndustriesAsync(
         CancellationToken cancellationToken = default)
@@ -102,36 +100,31 @@ public sealed class ContentReadService(
         return await repository.ApplicationExistsAsync(applicationId, cancellationToken);
     }
 
-    private async Task<ScenarioCatalogVisibilityFilter> BuildVisibilityFilterAsync(
+    private static Task<ScenarioCatalogVisibilityFilter> BuildVisibilityFilterAsync(
         int userId,
         IReadOnlyCollection<string> userRoles,
         CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
+
         // Admin: thấy mọi kịch bản đã duyệt (kể cả đề nội bộ của instructor).
         if (ScenarioReviewRoles.IsAdmin(userRoles))
         {
-            return new ScenarioCatalogVisibilityFilter { SeeAllPublished = true };
+            return Task.FromResult(new ScenarioCatalogVisibilityFilter { SeeAllPublished = true });
         }
 
         // Instructor: kịch bản mình tạo + Scenario Library (IsFreeAccess) để giao bài / tham khảo.
         if (ScenarioReviewRoles.IsInstructor(userRoles))
         {
-            return new ScenarioCatalogVisibilityFilter
+            return Task.FromResult(new ScenarioCatalogVisibilityFilter
             {
                 OwnerUserId = userId,
                 IncludeFreeAccessPublished = true
-            };
+            });
         }
 
-        // Learner: bài được giao + kịch bản Admin đã duyệt (IsFreeAccess = Scenario Library toàn hệ thống).
-        var assignedVersionIds = await assignmentService.GetVisibleScenarioVersionIdsForLearnerAsync(
-            userId,
-            cancellationToken);
-
-        return new ScenarioCatalogVisibilityFilter
-        {
-            AllowedPublishedVersionIds = assignedVersionIds,
-            IncludeFreeAccessPublished = true
-        };
+        // Learner: thấy mọi kịch bản đã published để xem và mua.
+        // Bắt đầu mô phỏng vẫn bị chặn ở POST /api/sessions nếu chưa trả phí và không miễn phí.
+        return Task.FromResult(new ScenarioCatalogVisibilityFilter { SeeAllPublished = true });
     }
 }

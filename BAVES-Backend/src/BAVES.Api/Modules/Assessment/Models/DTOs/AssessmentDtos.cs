@@ -43,7 +43,15 @@ public sealed record AssessmentEvidenceDto(
 public sealed record AssessmentAiConnectionDto(
     [property: JsonPropertyName("provider")] string Provider,
     [property: JsonPropertyName("model")] string? Model,
-    [property: JsonPropertyName("apiKey")] string? ApiKey
+    [property: JsonPropertyName("apiKey")] string? ApiKey,
+    [property: JsonPropertyName("demoFallback")] bool DemoFallback = true
+);
+
+public sealed record AssessmentSprintDigestDto(
+    [property: JsonPropertyName("sprintNo")] int SprintNo,
+    [property: JsonPropertyName("decision")] string Decision,
+    [property: JsonPropertyName("sprintScore")] double SprintScore,
+    [property: JsonPropertyName("compressedDigest")] string CompressedDigest
 );
 
 public sealed record AssessmentRuntimeRequest(
@@ -52,7 +60,8 @@ public sealed record AssessmentRuntimeRequest(
     [property: JsonPropertyName("artifacts")] List<AssessmentArtifactSubmissionDto> Artifacts,
     [property: JsonPropertyName("rubric")] AssessmentRubricDto Rubric,
     [property: JsonPropertyName("evidenceList")] List<AssessmentEvidenceDto> EvidenceList,
-    [property: JsonPropertyName("aiConnection")] AssessmentAiConnectionDto AiConnection
+    [property: JsonPropertyName("aiConnection")] AssessmentAiConnectionDto AiConnection,
+    [property: JsonPropertyName("sprintSummaries")] List<AssessmentSprintDigestDto>? SprintSummaries = null
 );
 
 public sealed record AssessmentCriterionScoreDto(
@@ -70,7 +79,11 @@ public sealed record AssessmentRuntimeResponse(
     [property: JsonPropertyName("strengths")] List<string> Strengths,
     [property: JsonPropertyName("weaknesses")] List<string> Weaknesses,
     [property: JsonPropertyName("criticalErrors")] List<string> CriticalErrors,
-    [property: JsonPropertyName("expertReviewAvailable")] bool ExpertReviewAvailable
+    [property: JsonPropertyName("expertReviewAvailable")] bool ExpertReviewAvailable,
+    [property: JsonPropertyName("isFallback")] bool IsFallback = false,
+    [property: JsonPropertyName("errorCode")] string? ErrorCode = null,
+    [property: JsonPropertyName("error")] string? Error = null,
+    [property: JsonPropertyName("summary")] string? Summary = null
 );
 
 // ─────────── CLIENT / API RESPONSE DTOS ───────────

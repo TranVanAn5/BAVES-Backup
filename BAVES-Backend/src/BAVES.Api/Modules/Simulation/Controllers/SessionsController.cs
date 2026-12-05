@@ -176,8 +176,8 @@ public sealed class SessionsController(
             throw new UnauthorizedAccessException();
         }
 
-        // BYOK: ưu tiên lấy từ Headers theo đúng chuẩn BYOK đã cam kết, nếu không có thì để null.
-        var provider = !string.IsNullOrWhiteSpace(headerProvider) ? headerProvider.Trim() : "OpenAI";
+        // BYOK: ưu tiên Headers. Không gửi key → runtime dùng GEMINI_API_KEY trong .env (nếu có).
+        var provider = !string.IsNullOrWhiteSpace(headerProvider) ? headerProvider.Trim() : "Gemini";
         var model = !string.IsNullOrWhiteSpace(headerModel) ? headerModel.Trim() : null;
         var apiKey = !string.IsNullOrWhiteSpace(headerApiKey) ? headerApiKey.Trim() : null;
 
@@ -422,6 +422,33 @@ public sealed class SessionsController(
         }
 
         var result = await sessionService.AbandonSessionAsync(learnerId, id, cancellationToken);
+        if (result is null)
+        {
+            return NotFound();
+        }
+
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Làm lại: chuyển phiên Completed → Active để chỉnh sửa tiếp (chat/docs/artifacts).
+    /// </summary>
+    [HttpPost("{id:int}/reopen")]
+    [ProducesResponseType<SessionDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<SessionDto>> ReopenSession(
+        [FromRoute] int id,
+        CancellationToken cancellationToken)
+    {
+        if (!TryGetCurrentUserId(out var learnerId))
+        {
+            throw new UnauthorizedAccessException();
+        }
+
+        var result = await sessionService.ReopenSessionAsync(learnerId, id, cancellationToken);
         if (result is null)
         {
             return NotFound();

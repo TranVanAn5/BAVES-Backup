@@ -21,6 +21,10 @@ public class OrderConfiguration : IEntityTypeConfiguration<Order>
         builder.Property(x => x.IdempotencyKey).HasMaxLength(100);
         builder.Property(x => x.CheckoutUrl).HasMaxLength(500);
         builder.Property(x => x.QrCode).HasMaxLength(2000);
+        builder.Property(x => x.PaymentBankBin).HasMaxLength(20);
+        builder.Property(x => x.PaymentAccountNumber).HasMaxLength(64);
+        builder.Property(x => x.PaymentAccountName).HasMaxLength(255);
+        builder.Property(x => x.PaymentDescription).HasMaxLength(100);
 
         builder.HasOne(x => x.Plan)
             .WithMany(x => x.Orders)

@@ -39,5 +39,8 @@ public sealed record ScenarioReviewQueueItemDto(
     DateTimeOffset? SubmittedForReviewAt,
     string? ReviewComment,
     DateTimeOffset? ReviewedAt = null,
-    int? ReviewedByUserId = null
+    int? ReviewedByUserId = null,
+    int ApplicationId = 0,
+    string? ApplicationName = null,
+    string? IndustryName = null
 );

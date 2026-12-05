@@ -9,8 +9,12 @@ public sealed class UpdateMyProfileRequest
     [StringLength(150, MinimumLength = 2, ErrorMessage = "FullName phải từ 2 đến 150 ký tự.")]
     public string FullName { get; set; } = null!;
 
-    [MaxLength(500)]
+    [MaxLength(1000)]
     public string? AvatarUrl { get; set; }
+
+    [MaxLength(20, ErrorMessage = "Số điện thoại tối đa 20 ký tự.")]
+    [RegularExpression(@"^$|^\+?[0-9][0-9\s().-]{7,19}$", ErrorMessage = "Số điện thoại không hợp lệ.")]
+    public string? PhoneNumber { get; set; }
 }
 
 public sealed class ChangePasswordRequest

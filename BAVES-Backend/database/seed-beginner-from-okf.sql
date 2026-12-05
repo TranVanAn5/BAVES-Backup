@@ -266,22 +266,22 @@ END;
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId_BEG_OMS_01_V1_1 AND [Code] = N'COMPLETENESS')
 BEGIN
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
-    VALUES (@RubricId_BEG_OMS_01_V1_1, @DefaultBabokTaskId_BEG_OMS_01_V1_1, N'COMPLETENESS', N'Tính đầy đủ deliverable Beginner (Completeness)', N'Có BAP ngắn, stakeholder map 3 bên, interview notes, as-is/to-be trạng thái đơn, và 3 user stories + AC cơ bản.', 1.0, 100.0, 1, 1);
+    VALUES (@RubricId_BEG_OMS_01_V1_1, @DefaultBabokTaskId_BEG_OMS_01_V1_1, N'COMPLETENESS', N'Tính đầy đủ deliverable Beginner (Completeness)', N'Có BAP ngắn, stakeholder map 3 bên, interview notes, as-is/to-be trạng thái đơn, và 3 user stories + AC cơ bản.', 0.25, 100.0, 1, 1);
 END;
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId_BEG_OMS_01_V1_1 AND [Code] = N'FEASIBILITY')
 BEGIN
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
-    VALUES (@RubricId_BEG_OMS_01_V1_1, @DefaultBabokTaskId_BEG_OMS_01_V1_1, N'FEASIBILITY', N'Tính khả thi trong phạm vi Beginner (Feasibility)', N'Đề xuất khớp BR-BEG-OMS-*, không đòi thay POS/ERP, phù hợp ràng buộc 1 tuần khảo sát học tập.', 1.0, 100.0, 2, 1);
+    VALUES (@RubricId_BEG_OMS_01_V1_1, @DefaultBabokTaskId_BEG_OMS_01_V1_1, N'FEASIBILITY', N'Tính khả thi trong phạm vi Beginner (Feasibility)', N'Đề xuất khớp BR-BEG-OMS-*, không đòi thay POS/ERP, phù hợp ràng buộc 1 tuần khảo sát học tập.', 0.25, 100.0, 2, 1);
 END;
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId_BEG_OMS_01_V1_1 AND [Code] = N'TRACEABILITY')
 BEGIN
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
-    VALUES (@RubricId_BEG_OMS_01_V1_1, @DefaultBabokTaskId_BEG_OMS_01_V1_1, N'TRACEABILITY', N'Truy vết từ phỏng vấn (Traceability)', N'Yêu cầu/user story dẫn được về ghi chú phỏng vấn Ops / CSKH / Store Staff (kể cả fact cập nhật trễ nếu đã elicit).', 1.0, 100.0, 3, 1);
+    VALUES (@RubricId_BEG_OMS_01_V1_1, @DefaultBabokTaskId_BEG_OMS_01_V1_1, N'TRACEABILITY', N'Truy vết từ phỏng vấn (Traceability)', N'Yêu cầu/user story dẫn được về ghi chú phỏng vấn Ops / CSKH / Store Staff (kể cả fact cập nhật trễ nếu đã elicit).', 0.25, 100.0, 3, 1);
 END;
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId_BEG_OMS_01_V1_1 AND [Code] = N'CLARITY')
 BEGIN
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
-    VALUES (@RubricId_BEG_OMS_01_V1_1, @DefaultBabokTaskId_BEG_OMS_01_V1_1, N'CLARITY', N'Rõ ràng và nhất quán (Clarity)', N'Tên trạng thái thống nhất, AC kiểm thử được, không mâu thuẫn wording giữa app và CSKH.', 1.0, 100.0, 4, 1);
+    VALUES (@RubricId_BEG_OMS_01_V1_1, @DefaultBabokTaskId_BEG_OMS_01_V1_1, N'CLARITY', N'Rõ ràng và nhất quán (Clarity)', N'Tên trạng thái thống nhất, AC kiểm thử được, không mâu thuẫn wording giữa app và CSKH.', 0.25, 100.0, 4, 1);
 END;
 
 COMMIT TRANSACTION;
@@ -569,22 +569,22 @@ END;
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId_BEG_WMS_01_V1_1 AND [Code] = N'COMPLETENESS')
 BEGIN
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
-    VALUES (@RubricId_BEG_WMS_01_V1_1, @DefaultBabokTaskId_BEG_WMS_01_V1_1, N'COMPLETENESS', N'Tính đầy đủ deliverable Beginner (Completeness)', N'Có BAP ngắn, stakeholder map 3 bên, interview notes, bảng Info/Warning/Critical, 3 user stories + AC cho nhật ký/cảnh báo.', 1.0, 100.0, 1, 1);
+    VALUES (@RubricId_BEG_WMS_01_V1_1, @DefaultBabokTaskId_BEG_WMS_01_V1_1, N'COMPLETENESS', N'Tính đầy đủ deliverable Beginner (Completeness)', N'Có BAP ngắn, stakeholder map 3 bên, interview notes, bảng Info/Warning/Critical, 3 user stories + AC cho nhật ký/cảnh báo.', 0.25, 100.0, 1, 1);
 END;
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId_BEG_WMS_01_V1_1 AND [Code] = N'FEASIBILITY')
 BEGIN
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
-    VALUES (@RubricId_BEG_WMS_01_V1_1, @DefaultBabokTaskId_BEG_WMS_01_V1_1, N'FEASIBILITY', N'Tính khả thi trong phạm vi Beginner (Feasibility)', N'Tuân thủ BR-BEG-WMS-*, không đòi thay WMS/cảm biến hàng loạt, phù hợp kênh Zalo tạm thời.', 1.0, 100.0, 2, 1);
+    VALUES (@RubricId_BEG_WMS_01_V1_1, @DefaultBabokTaskId_BEG_WMS_01_V1_1, N'FEASIBILITY', N'Tính khả thi trong phạm vi Beginner (Feasibility)', N'Tuân thủ BR-BEG-WMS-*, không đòi thay WMS/cảm biến hàng loạt, phù hợp kênh Zalo tạm thời.', 0.25, 100.0, 2, 1);
 END;
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId_BEG_WMS_01_V1_1 AND [Code] = N'TRACEABILITY')
 BEGIN
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
-    VALUES (@RubricId_BEG_WMS_01_V1_1, @DefaultBabokTaskId_BEG_WMS_01_V1_1, N'TRACEABILITY', N'Truy vết từ phỏng vấn (Traceability)', N'Yêu cầu gắn với ghi chú Supervisor / QA / Night Shift (kể cả fact im lặng Zalo nếu đã elicit).', 1.0, 100.0, 3, 1);
+    VALUES (@RubricId_BEG_WMS_01_V1_1, @DefaultBabokTaskId_BEG_WMS_01_V1_1, N'TRACEABILITY', N'Truy vết từ phỏng vấn (Traceability)', N'Yêu cầu gắn với ghi chú Supervisor / QA / Night Shift (kể cả fact im lặng Zalo nếu đã elicit).', 0.25, 100.0, 3, 1);
 END;
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId_BEG_WMS_01_V1_1 AND [Code] = N'CLARITY')
 BEGIN
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
-    VALUES (@RubricId_BEG_WMS_01_V1_1, @DefaultBabokTaskId_BEG_WMS_01_V1_1, N'CLARITY', N'Rõ ràng và nhất quán (Clarity)', N'Ngưỡng nhiệt và SLA acknowledge viết rõ số; không mâu thuẫn giữa các mức cảnh báo.', 1.0, 100.0, 4, 1);
+    VALUES (@RubricId_BEG_WMS_01_V1_1, @DefaultBabokTaskId_BEG_WMS_01_V1_1, N'CLARITY', N'Rõ ràng và nhất quán (Clarity)', N'Ngưỡng nhiệt và SLA acknowledge viết rõ số; không mâu thuẫn giữa các mức cảnh báo.', 0.25, 100.0, 4, 1);
 END;
 
 COMMIT TRANSACTION;
@@ -859,22 +859,22 @@ END;
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId_BEG_LOS_01_V1_1 AND [Code] = N'COMPLETENESS')
 BEGIN
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
-    VALUES (@RubricId_BEG_LOS_01_V1_1, @DefaultBabokTaskId_BEG_LOS_01_V1_1, N'COMPLETENESS', N'Tính đầy đủ deliverable Beginner (Completeness)', N'Có BAP ngắn, stakeholder map 3 bên, interview notes, as-is eKYC, taxonomy hold, 3 user stories + AC.', 1.0, 100.0, 1, 1);
+    VALUES (@RubricId_BEG_LOS_01_V1_1, @DefaultBabokTaskId_BEG_LOS_01_V1_1, N'COMPLETENESS', N'Tính đầy đủ deliverable Beginner (Completeness)', N'Có BAP ngắn, stakeholder map 3 bên, interview notes, as-is eKYC, taxonomy hold, 3 user stories + AC.', 0.25, 100.0, 1, 1);
 END;
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId_BEG_LOS_01_V1_1 AND [Code] = N'FEASIBILITY')
 BEGIN
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
-    VALUES (@RubricId_BEG_LOS_01_V1_1, @DefaultBabokTaskId_BEG_LOS_01_V1_1, N'FEASIBILITY', N'Tính khả thi trong phạm vi Beginner (Feasibility)', N'Khớp BR-BEG-LOS-*, không đòi đổi vendor/scoring, tôn trọng ràng buộc PII.', 1.0, 100.0, 2, 1);
+    VALUES (@RubricId_BEG_LOS_01_V1_1, @DefaultBabokTaskId_BEG_LOS_01_V1_1, N'FEASIBILITY', N'Tính khả thi trong phạm vi Beginner (Feasibility)', N'Khớp BR-BEG-LOS-*, không đòi đổi vendor/scoring, tôn trọng ràng buộc PII.', 0.25, 100.0, 2, 1);
 END;
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId_BEG_LOS_01_V1_1 AND [Code] = N'TRACEABILITY')
 BEGIN
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
-    VALUES (@RubricId_BEG_LOS_01_V1_1, @DefaultBabokTaskId_BEG_LOS_01_V1_1, N'TRACEABILITY', N'Truy vết từ phỏng vấn (Traceability)', N'User story dẫn về notes Credit Ops / Onboarding / Compliance (kể cả fact nhóm OTHER).', 1.0, 100.0, 3, 1);
+    VALUES (@RubricId_BEG_LOS_01_V1_1, @DefaultBabokTaskId_BEG_LOS_01_V1_1, N'TRACEABILITY', N'Truy vết từ phỏng vấn (Traceability)', N'User story dẫn về notes Credit Ops / Onboarding / Compliance (kể cả fact nhóm OTHER).', 0.25, 100.0, 3, 1);
 END;
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId_BEG_LOS_01_V1_1 AND [Code] = N'CLARITY')
 BEGIN
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
-    VALUES (@RubricId_BEG_LOS_01_V1_1, @DefaultBabokTaskId_BEG_LOS_01_V1_1, N'CLARITY', N'Rõ ràng và nhất quán (Clarity)', N'Mã hold reason và AC viết rõ, không mâu thuẫn giữa Ops script và Compliance.', 1.0, 100.0, 4, 1);
+    VALUES (@RubricId_BEG_LOS_01_V1_1, @DefaultBabokTaskId_BEG_LOS_01_V1_1, N'CLARITY', N'Rõ ràng và nhất quán (Clarity)', N'Mã hold reason và AC viết rõ, không mâu thuẫn giữa Ops script và Compliance.', 0.25, 100.0, 4, 1);
 END;
 
 COMMIT TRANSACTION;
@@ -1152,22 +1152,22 @@ END;
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId_BEG_PROMO_01_V1_1 AND [Code] = N'COMPLETENESS')
 BEGIN
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
-    VALUES (@RubricId_BEG_PROMO_01_V1_1, @DefaultBabokTaskId_BEG_PROMO_01_V1_1, N'COMPLETENESS', N'Tính đầy đủ deliverable Beginner (Completeness)', N'Có BAP ngắn, stakeholder map 3 bên, interview notes, bảng điều kiện as-is/to-be, 3 user stories + AC.', 1.0, 100.0, 1, 1);
+    VALUES (@RubricId_BEG_PROMO_01_V1_1, @DefaultBabokTaskId_BEG_PROMO_01_V1_1, N'COMPLETENESS', N'Tính đầy đủ deliverable Beginner (Completeness)', N'Có BAP ngắn, stakeholder map 3 bên, interview notes, bảng điều kiện as-is/to-be, 3 user stories + AC.', 0.25, 100.0, 1, 1);
 END;
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId_BEG_PROMO_01_V1_1 AND [Code] = N'FEASIBILITY')
 BEGIN
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
-    VALUES (@RubricId_BEG_PROMO_01_V1_1, @DefaultBabokTaskId_BEG_PROMO_01_V1_1, N'FEASIBILITY', N'Tính khả thi trong phạm vi Beginner (Feasibility)', N'Khớp BR-BEG-PROMO-*, không đổi giá gốc hàng loạt hay redesign engine điểm thưởng.', 1.0, 100.0, 2, 1);
+    VALUES (@RubricId_BEG_PROMO_01_V1_1, @DefaultBabokTaskId_BEG_PROMO_01_V1_1, N'FEASIBILITY', N'Tính khả thi trong phạm vi Beginner (Feasibility)', N'Khớp BR-BEG-PROMO-*, không đổi giá gốc hàng loạt hay redesign engine điểm thưởng.', 0.25, 100.0, 2, 1);
 END;
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId_BEG_PROMO_01_V1_1 AND [Code] = N'TRACEABILITY')
 BEGIN
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
-    VALUES (@RubricId_BEG_PROMO_01_V1_1, @DefaultBabokTaskId_BEG_PROMO_01_V1_1, N'TRACEABILITY', N'Truy vết từ phỏng vấn (Traceability)', N'AC/user story dẫn về notes Marketing / POS / CX (kể cả fact cache POS nếu đã elicit).', 1.0, 100.0, 3, 1);
+    VALUES (@RubricId_BEG_PROMO_01_V1_1, @DefaultBabokTaskId_BEG_PROMO_01_V1_1, N'TRACEABILITY', N'Truy vết từ phỏng vấn (Traceability)', N'AC/user story dẫn về notes Marketing / POS / CX (kể cả fact cache POS nếu đã elicit).', 0.25, 100.0, 3, 1);
 END;
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId_BEG_PROMO_01_V1_1 AND [Code] = N'CLARITY')
 BEGIN
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
-    VALUES (@RubricId_BEG_PROMO_01_V1_1, @DefaultBabokTaskId_BEG_PROMO_01_V1_1, N'CLARITY', N'Rõ ràng và nhất quán (Clarity)', N'Wording điều kiện thống nhất giữa banner đề xuất, app và POS; AC không mâu thuẫn stacking.', 1.0, 100.0, 4, 1);
+    VALUES (@RubricId_BEG_PROMO_01_V1_1, @DefaultBabokTaskId_BEG_PROMO_01_V1_1, N'CLARITY', N'Rõ ràng và nhất quán (Clarity)', N'Wording điều kiện thống nhất giữa banner đề xuất, app và POS; AC không mâu thuẫn stacking.', 0.25, 100.0, 4, 1);
 END;
 
 COMMIT TRANSACTION;

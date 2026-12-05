@@ -3,6 +3,8 @@ import { MainLayout } from "../components/layout/MainLayout";
 import { PageTransition } from "../components/PageTransition";
 import { AssessmentPage } from "../features/assessment/AssessmentPage";
 import { ProgressPage } from "../features/assessment/ProgressPage";
+import { SimulationHistoryPage } from "../features/assessment/SimulationHistoryPage";
+import { SessionArtifactsReviewPage } from "../features/assessment/SessionArtifactsReviewPage";
 import { ArtifactsPage } from "../features/artifacts/ArtifactsPage";
 import { DocsWorkspacePage } from "../features/docs/DocsWorkspacePage";
 import { DashboardPage } from "../features/dashboard/DashboardPage";
@@ -61,11 +63,14 @@ export function AppRoutes() {
     cohorts: <LearnerCohortsPage navigate={navigate} />,
     planning: <PlanningPage navigate={navigate} />,
     simulation: <SimulationPage navigate={navigate} />,
+    "simulation-review": <SimulationPage navigate={navigate} reviewFromHistory />,
+    "session-artifacts-review": <SessionArtifactsReviewPage navigate={navigate} />,
     analysis: <AnalysisHubPage navigate={navigate} />,
     artifacts: <ArtifactsPage navigate={navigate} />,
     docs: <DocsWorkspacePage navigate={navigate} />,
     assessment: <AssessmentPage navigate={navigate} />,
     progress: <ProgressPage navigate={navigate} />,
+    "simulation-history": <SimulationHistoryPage navigate={navigate} />,
     payment: <PaymentPage navigate={navigate} />,
     // Deep-link cũ #/cart → vẫn mở giỏ (nhúng cùng CartPage)
     cart: <CartPage navigate={navigate} />,

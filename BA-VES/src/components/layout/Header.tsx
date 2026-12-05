@@ -1,11 +1,22 @@
-import { Bell, LogOut, Menu, Sparkles, Minus, Square, X, Monitor } from "lucide-react";
+import { LogOut, Menu, Sparkles, Minus, Square, X, Monitor } from "lucide-react";
 import { useApp } from "../../contexts/AppContext";
 import { SettingsModal } from "../common/SettingsModal";
 import type { RouteKey } from "../../types/models";
 import { isAdminRole, isExpertRole, isInstructorRole } from "../../utils/roles";
+import { NotificationBell } from "./NotificationBell";
+import { resolveAvatarUrl } from "../../services/userService";
 
-export function Header({ onMenu }: { onMenu: () => void; navigate?: (route: RouteKey) => void }) {
-  const { role, user, logout, openSettings, currentSessionId, currentScenarioVersionId } = useApp();
+export function Header({
+  onMenu,
+  navigate,
+  hidePracticeTitle = false,
+}: {
+  onMenu: () => void;
+  navigate?: (route: RouteKey) => void;
+  /** Ẩn khối «Không gian thực hành BA» + tên kịch bản (vd. khi xem lại từ lịch sử). */
+  hidePracticeTitle?: boolean;
+}) {
+  const { role, user, logout, openSettings, currentSessionId, currentScenarioTitle } = useApp();
   const isElectron = typeof window !== "undefined" && !!(window as any).electronAPI?.isElectron;
 
   const handleMinimize = () => (window as any).electronAPI?.minimizeWindow?.();
@@ -27,7 +38,7 @@ export function Header({ onMenu }: { onMenu: () => void; navigate?: (route: Rout
 
   return (
     <>
-      <header className="app-header-drag sticky top-0 z-20 flex h-14 items-center justify-between border-b border-slate/15 bg-white/95 px-4 shadow-[0_1px_2px_rgba(16,42,67,0.03)] backdrop-blur-md sm:px-6 font-sans">
+      <header className="app-header-drag z-20 flex h-14 shrink-0 items-center justify-between border-b border-slate/15 bg-white/95 px-4 shadow-[0_1px_2px_rgba(16,42,67,0.03)] backdrop-blur-md sm:px-6 font-sans">
         <div className="flex items-center gap-3 min-w-0 flex-1 mr-3">
           <button
             onClick={onMenu}
@@ -36,56 +47,61 @@ export function Header({ onMenu }: { onMenu: () => void; navigate?: (route: Rout
           >
             <Menu size={18} />
           </button>
-          <div className="min-w-0">
-            <div className="flex items-center gap-2">
-              <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate shrink-0">
-                <Sparkles size={11} className="text-brass" />
+          {!hidePracticeTitle ? (
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-slate shrink-0">
+                  <Sparkles size={11} className="text-brass" />
+                  {role === "learner"
+                    ? "Không gian Thực hành BA"
+                    : role === "admin"
+                      ? "Cấu hình & Giám sát Hệ thống"
+                      : role === "expert"
+                        ? "Hội đồng Chuyên gia & Đánh giá BA"
+                        : "Hệ thống quản trị Đào tạo BA-VES"}
+                </span>
+                <span className="hidden sm:inline-block rounded-full border border-amber-300 bg-amber-50 px-2 py-0.2 text-[9px] font-bold uppercase tracking-wider text-amber-900 shrink-0">
+                  BABOK® v3
+                </span>
+              </div>
+              <p
+                className="font-display text-sm font-extrabold tracking-tight text-navy truncate"
+                title={currentScenarioTitle || undefined}
+              >
                 {role === "learner"
-                  ? "Không gian Thực hành BA"
+                  ? currentScenarioTitle ||
+                    (currentSessionId
+                      ? "Đang tải tên kịch bản…"
+                      : "Hệ thống Đào tạo Mô phỏng Phân tích Nghiệp vụ BA-VES")
                   : role === "admin"
-                  ? "Cấu hình & Giám sát Hệ thống"
-                  : role === "expert"
-                  ? "Hội đồng Chuyên gia & Đánh giá BA"
-                  : "Hệ thống quản trị Đào tạo BA-VES"}
-              </span>
-              <span className="hidden sm:inline-block rounded-full border border-amber-300 bg-amber-50 px-2 py-0.2 text-[9px] font-bold uppercase tracking-wider text-amber-900 shrink-0">
-                BABOK® v3
-              </span>
+                    ? "Trung tâm Quản trị Hệ thống (Admin Portal)"
+                    : role === "expert"
+                      ? "Trung tâm Thẩm định & Cố vấn Chuyên gia"
+                      : "Trung tâm điều hành Giảng viên"}
+              </p>
             </div>
-            <p className="font-display text-sm font-extrabold tracking-tight text-navy truncate">
-              {role === "learner"
-                ? currentSessionId
-                  ? `Phiên mô phỏng #${currentSessionId} (Kịch bản #${currentScenarioVersionId ?? 1})`
-                  : "Hệ thống Đào tạo Mô phỏng Phân tích Nghiệp vụ BA-VES"
-                : role === "admin"
-                ? "Trung tâm Quản trị Hệ thống (Admin Portal)"
-                : role === "expert"
-                ? "Trung tâm Thẩm định & Cố vấn Chuyên gia"
-                : "Trung tâm điều hành Giảng viên"}
-            </p>
-          </div>
+          ) : (
+            <div className="min-w-0">
+              <p className="font-display text-sm font-extrabold tracking-tight text-navy">
+                Xem lại phiên
+              </p>
+            </div>
+          )}
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {/* Notifications */}
-          <button
-            aria-label="Thông báo"
-            className="relative grid h-8 w-8 place-items-center rounded-lg border border-slate/15 bg-white text-slate transition hover:border-slate/30 hover:text-navy hover:shadow-sm shrink-0"
-          >
-            <Bell size={15} />
-            <span className="absolute right-1.5 top-1.5 h-2 w-2 rounded-full bg-rose-500 ring-2 ring-white" />
-          </button>
+          <NotificationBell navigate={navigate} />
 
           {/* FE-04: Topbar User Profile */}
           <div className="flex items-center gap-2 pl-2 border-l border-slate/15">
             <button
               onClick={() => openSettings("profile")}
-              title="Quản lý hồ sơ, mật khẩu & API Key"
+              title={role === "learner" ? "Quản lý hồ sơ, mật khẩu và API Key" : "Quản lý hồ sơ và mật khẩu"}
               className="flex items-center gap-2.5 rounded-xl p-1 text-left transition hover:bg-slate/10 cursor-pointer"
             >
-              {user?.avatarUrl ? (
+              {resolveAvatarUrl(user?.avatarUrl) ? (
                 <img
-                  src={user.avatarUrl}
+                  src={resolveAvatarUrl(user?.avatarUrl)}
                   alt={user.fullName}
                   className="h-9 w-9 rounded-xl object-cover shadow-sm border border-slate/20"
                 />

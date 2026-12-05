@@ -2,6 +2,8 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using BAVES.Api.Modules.Artifact.Data;
 using BAVES.Api.Modules.Artifact.Models.Enums;
+using BAVES.Api.Modules.Artifact.Services;
+using BAVES.Api.Modules.Artifact.Services.Interfaces;
 using BAVES.Api.Modules.Scenario.Data;
 using BAVES.Api.Modules.Scenario.Models.Enums;
 using BAVES.Api.Modules.Scenario.Services;
@@ -21,7 +23,8 @@ public sealed class SprintSimulationService(
     ScenarioDbContext scenarioDb,
     ArtifactDbContext artifactDb,
     IAiRuntimeClient aiRuntimeClient,
-    IScenarioCatalogService scenarioCatalogService
+    IScenarioCatalogService scenarioCatalogService,
+    IDocImageStorageService docImageStorage
 ) : ISprintSimulationService
 {
     private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
@@ -104,6 +107,12 @@ public sealed class SprintSimulationService(
         var missingCodes = requiredCodes
             .Where(code => submittedCodes.All(submitted => !string.Equals(submitted, code, StringComparison.OrdinalIgnoreCase)))
             .ToList();
+        if (missingCodes.Count > 0)
+        {
+            throw new ConflictException(
+                $"Cannot review sprint {sprintNo}: submit all required Docs first ({string.Join(", ", missingCodes)}).");
+        }
+
         var newCodes = requiredCodes
             .Where(code => priorCodes.All(prior => !string.Equals(prior, code, StringComparison.OrdinalIgnoreCase)))
             .ToList();
@@ -151,6 +160,7 @@ public sealed class SprintSimulationService(
                 : "FinalizeMid";
         var revealNumericScore = isFinalSprint && finalizeSprint;
 
+        // From Sprint 2+: grade current-sprint DELs + every prior-sprint DEL at latest submission.
         var gradeArtifacts = submittedArtifacts
             .Where(item =>
                 requiredCodes.Count == 0
@@ -159,6 +169,30 @@ public sealed class SprintSimulationService(
             .GroupBy(item => item.TemplateCode, StringComparer.OrdinalIgnoreCase)
             .Select(group => group.OrderByDescending(item => item.SubmittedAt).First())
             .ToList();
+
+        var carryForwardCodes = priorCodes
+            .Where(code => gradeArtifacts.Any(item =>
+                string.Equals(item.TemplateCode, code, StringComparison.OrdinalIgnoreCase)))
+            .ToList();
+
+        bool IsNewThisSprint(string? code) =>
+            !string.IsNullOrWhiteSpace(code)
+            && newCodes.Any(n => string.Equals(n, code, StringComparison.OrdinalIgnoreCase));
+
+        bool IsCarryForward(string? code) =>
+            !string.IsNullOrWhiteSpace(code)
+            && carryForwardCodes.Any(c => string.Equals(c, code, StringComparison.OrdinalIgnoreCase))
+            && !IsNewThisSprint(code);
+
+        // Enrich plain text with Vision captions so diagrams in SRS/BPMN are gradable.
+        var enrichedBodies = new Dictionary<int, string>();
+        foreach (var artifact in gradeArtifacts)
+        {
+            enrichedBodies[artifact.ArtifactId] = await EnrichArtifactTextWithDiagramsAsync(
+                artifact,
+                aiConnection,
+                cancellationToken);
+        }
 
         var artifactPayload = gradeArtifacts.Count == 0
             ? new object[]
@@ -169,6 +203,8 @@ public sealed class SprintSimulationService(
                     templateCode = (string?)null,
                     title = sprint.Name,
                     versionNo = 1,
+                    isNewThisSprint = true,
+                    isCarryForward = false,
                     sections = new[]
                     {
                         new
@@ -182,22 +218,37 @@ public sealed class SprintSimulationService(
                     }
                 }
             }
-            : gradeArtifacts.Select(artifact => new
+            : gradeArtifacts.Select(artifact =>
             {
-                artifactId = artifact.ArtifactId,
-                artifactType = MapArtifactType(artifact.ArtifactType),
-                templateCode = artifact.TemplateCode,
-                title = artifact.Title,
-                versionNo = artifact.VersionNo,
-                sections = new[]
+                var isNew = IsNewThisSprint(artifact.TemplateCode);
+                var isCarry = IsCarryForward(artifact.TemplateCode);
+                var roleTag = isCarry
+                    ? " [mang sang — chấm bản nộp mới nhất]"
+                    : isNew
+                        ? " [DEL mới sprint này]"
+                        : "";
+                var body = enrichedBodies.TryGetValue(artifact.ArtifactId, out var enriched)
+                    ? enriched
+                    : artifact.PlainTextContent;
+                return new
                 {
-                    new
+                    artifactId = artifact.ArtifactId,
+                    artifactType = MapArtifactType(artifact.ArtifactType),
+                    templateCode = artifact.TemplateCode,
+                    title = $"{artifact.Title}{roleTag}",
+                    versionNo = artifact.VersionNo,
+                    isNewThisSprint = isNew || (!isCarry && sprintNo <= 1),
+                    isCarryForward = isCarry,
+                    sections = new[]
                     {
-                        title = "Nội dung đã nộp",
-                        sectionKey = "body",
-                        content = Trim(artifact.PlainTextContent, 1800)
+                        new
+                        {
+                            title = "Nội dung đã nộp (phiên bản mới nhất)",
+                            sectionKey = "body",
+                            content = Trim(body, 14000)
+                        }
                     }
-                }
+                };
             }).ToArray<object>();
 
         var priorArtifactPayload = compareCodes
@@ -212,6 +263,13 @@ public sealed class SprintSimulationService(
                     return null;
                 }
 
+                var priorText = string.IsNullOrWhiteSpace(prior?.PlainTextContent)
+                    ? "(Không có snapshot Sprint trước — hãy chấm bản nộp hiện tại theo đủ yêu cầu template và action item digest nếu có.)"
+                    : Trim(prior.PlainTextContent, 1800);
+                var currentText = current is null
+                    ? "(Chưa có bản nộp mới hơn sau Sprint trước.)"
+                    : Trim(current.PlainTextContent, 1800);
+
                 return new
                 {
                     artifactId = current?.ArtifactId ?? prior?.ArtifactId,
@@ -221,19 +279,21 @@ public sealed class SprintSimulationService(
                     templateCode = code,
                     title = $"{current?.Title ?? prior?.Title ?? code} (so sánh Sprint {previousFinalized?.SprintNo} → {sprintNo})",
                     versionNo = current?.VersionNo ?? prior?.VersionNo ?? 1,
+                    isNewThisSprint = false,
+                    isCarryForward = true,
                     sections = new[]
                     {
                         new
                         {
                             title = $"Bản Sprint {previousFinalized?.SprintNo ?? sprintNo - 1}",
                             sectionKey = "prior",
-                            content = Trim(prior?.PlainTextContent, 1400)
+                            content = priorText
                         },
                         new
                         {
-                            title = $"Bản Sprint {sprintNo}",
+                            title = $"Bản nộp mới nhất (Sprint {sprintNo})",
                             sectionKey = "current",
-                            content = Trim(current?.PlainTextContent, 1400)
+                            content = currentText
                         }
                     }
                 };
@@ -264,6 +324,7 @@ public sealed class SprintSimulationService(
             requiredDeliverableCodes = requiredCodes,
             missingDeliverableCodes = missingCodes,
             newDeliverableCodes = newCodes.Count > 0 ? newCodes : requiredCodes,
+            carryForwardDeliverableCodes = carryForwardCodes,
             priorArtifactsForComparison = priorArtifactPayload,
             interviewExcerpts = interviewExcerpts.Select(item => new
             {
@@ -281,6 +342,14 @@ public sealed class SprintSimulationService(
                 apiKey = aiConnection.ApiKey
             }
         }, cancellationToken);
+
+        if (!string.IsNullOrWhiteSpace(runtime.Error))
+        {
+            throw new ConflictException(
+                string.IsNullOrWhiteSpace(runtime.ChairReply)
+                    ? $"AI Runtime sprint review failed: {runtime.Error}"
+                    : runtime.ChairReply);
+        }
 
         var now = DateTimeOffset.UtcNow;
         current ??= new SessionSprintReview
@@ -308,18 +377,35 @@ public sealed class SprintSimulationService(
         PriorSprintReassessmentDto? priorReassessment = null;
         var improvementNotes = Array.Empty<string>();
 
-        if (finalizeSprint && runtime.SprintSummary is not null)
+        // Always finalize when the client asked to — even if the runtime omitted SprintSummary
+        // (partial LLM JSON). Leaving Status=Open caused toast "đã chấm" with empty hồ sơ/modal.
+        // Do not finalize when the runtime itself reported an AI error.
+        if (finalizeSprint && string.IsNullOrWhiteSpace(runtime.Error))
         {
+            var summary = runtime.SprintSummary;
+            var decision = string.IsNullOrWhiteSpace(summary?.Decision)
+                ? "ApprovedWithRevisions"
+                : summary!.Decision;
+            var score = summary?.SprintScore ?? 78m;
+            var digest = string.IsNullOrWhiteSpace(summary?.CompressedDigest)
+                ? Trim(runtime.ChairReply, 240)
+                : summary!.CompressedDigest;
+            var actionItems = summary?.ActionItemsForNextSprint ?? [];
+            if (actionItems.Count == 0 && !string.IsNullOrWhiteSpace(runtime.ChairReply))
+            {
+                actionItems = [$"Theo dõi các điểm hội đồng nêu: {Trim(runtime.ChairReply, 160)}"];
+            }
+
             current.Status = "Finalized";
-            current.Decision = runtime.SprintSummary.Decision;
-            current.SprintScore = runtime.SprintSummary.SprintScore;
-            current.CompressedDigest = runtime.SprintSummary.CompressedDigest;
-            current.ApprovedPointsJson = JsonSerializer.Serialize(runtime.SprintSummary.ApprovedPoints ?? [], JsonOptions);
+            current.Decision = decision;
+            current.SprintScore = score;
+            current.CompressedDigest = digest;
+            current.ApprovedPointsJson = JsonSerializer.Serialize(summary?.ApprovedPoints ?? [], JsonOptions);
             var missingNotes = missingCodes.Count > 0
                 ? new[] { $"Thiếu deliverable bắt buộc: {string.Join(", ", missingCodes)}." }
                 : Array.Empty<string>();
             improvementNotes = missingNotes
-                .Concat(runtime.SprintSummary.ActionItemsForNextSprint ?? [])
+                .Concat(actionItems)
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
             current.ActionItemsJson = JsonSerializer.Serialize(improvementNotes, JsonOptions);
@@ -338,14 +424,14 @@ public sealed class SprintSimulationService(
             if (sprintNo >= 2 && previousFinalized is not null)
             {
                 var previousScore = previousFinalized.SprintScore;
-                var reassessed = runtime.SprintSummary.SprintScore;
+                var reassessed = score;
                 var improved = previousScore is null || reassessed >= previousScore;
                 var comparisonHint = priorArtifactPayload.Length > 0
                     ? $"Đã so sánh {priorArtifactPayload.Length} artifact mang sang từ Sprint {previousFinalized.SprintNo}."
                     : "Chưa có artifact mang sang để so sánh với sprint trước.";
                 var notes = improvementNotes.Length > 0
                     ? $"{comparisonHint} {string.Join(" ", improvementNotes.Take(2))}"
-                    : (runtime.SprintSummary.CompressedDigest ?? comparisonHint);
+                    : (digest ?? comparisonHint);
                 priorReassessment = new PriorSprintReassessmentDto(
                     previousFinalized.SprintNo,
                     previousScore,
@@ -719,6 +805,7 @@ public sealed class SprintSimulationService(
                 ArtifactType = submission.ArtifactVersion.Artifact.ArtifactTemplate.ArtifactType,
                 VersionNo = submission.ArtifactVersion.VersionNo,
                 PlainTextContent = submission.ArtifactVersion.PlainTextContent,
+                StructuredContentJson = submission.ArtifactVersion.StructuredContentJson,
                 submission.SubmittedAt
             })
             .ToListAsync(cancellationToken);
@@ -731,8 +818,106 @@ public sealed class SprintSimulationService(
                 row.ArtifactType,
                 row.VersionNo,
                 row.PlainTextContent,
-                row.SubmittedAt))
+                row.SubmittedAt,
+                row.StructuredContentJson))
             .ToList();
+    }
+
+    private async Task<string> EnrichArtifactTextWithDiagramsAsync(
+        SubmittedArtifactInfo artifact,
+        AgentAiConnection aiConnection,
+        CancellationToken cancellationToken)
+    {
+        var baseText = artifact.PlainTextContent ?? "";
+        var images = ArtifactDiagramText.ExtractEmbeddedImages(
+            artifact.StructuredContentJson,
+            maxImages: ArtifactDiagramText.DefaultMaxImages,
+            imageStorage: docImageStorage);
+        if (images.Count == 0)
+        {
+            return baseText;
+        }
+
+        // Prefer learner captions already packed into plain text (covers dozens of figures).
+        // Still run Vision for images that lack usable alt so Review is not blind.
+        var usableAltCaptions = images
+            .Where(img => ArtifactDiagramText.HasUsableAlt(img.AltText))
+            .Select(img => img.AltText!)
+            .ToList();
+        var needVision = images
+            .Where(img => !ArtifactDiagramText.HasUsableAlt(img.AltText)
+                          && !string.IsNullOrWhiteSpace(img.Base64Data))
+            .Take(ArtifactDiagramText.DefaultMaxVisionCalls)
+            .ToList();
+
+        if (needVision.Count == 0)
+        {
+            // Already have diagram section from FE → keep it; otherwise append alts.
+            if (baseText.Contains("DIAGRAM / HÌNH ẢNH", StringComparison.OrdinalIgnoreCase))
+            {
+                return baseText;
+            }
+
+            return ArtifactDiagramText.AppendDiagramCaptions(baseText, usableAltCaptions);
+        }
+
+        try
+        {
+            // Only ship base64 for images that actually need Vision (payload size).
+            var response = await aiRuntimeClient.DescribeDiagramsAsync(
+                new
+                {
+                    requestId = $"diagrams-{artifact.ArtifactId}-{artifact.VersionNo}",
+                    documentContext = Trim(baseText, 500),
+                    language = "vi",
+                    images = images.Select(img => new
+                    {
+                        imageId = img.ImageId,
+                        mimeType = img.MimeType,
+                        // Empty base64 when alt is enough — runtime skips Vision for those.
+                        base64Data = needVision.Any(v => v.ImageId == img.ImageId) ? img.Base64Data : "",
+                        altText = img.AltText
+                    }),
+                    aiConnection = new
+                    {
+                        provider = aiConnection.Provider,
+                        model = aiConnection.Model,
+                        apiKey = aiConnection.ApiKey
+                    }
+                },
+                cancellationToken);
+
+            var captions = (response.Captions ?? [])
+                .Select(c => c.Caption)
+                .Where(c => !string.IsNullOrWhiteSpace(c))
+                .ToList();
+            if (captions.Count == 0)
+            {
+                captions = usableAltCaptions;
+            }
+
+            // Avoid duplicating an existing FE diagram block.
+            if (baseText.Contains("DIAGRAM / HÌNH ẢNH", StringComparison.OrdinalIgnoreCase))
+            {
+                var extras = captions
+                    .Where(c => !baseText.Contains(c, StringComparison.OrdinalIgnoreCase))
+                    .ToList();
+                return extras.Count == 0
+                    ? baseText
+                    : ArtifactDiagramText.AppendDiagramCaptions(baseText, extras);
+            }
+
+            return ArtifactDiagramText.AppendDiagramCaptions(baseText, captions);
+        }
+        catch
+        {
+            var fallback = usableAltCaptions.Count > 0
+                ? usableAltCaptions
+                : ["Tài liệu có nhiều diagram nhúng — hãy thêm chú thích dưới mỗi hình để AI chấm đủ."];
+            return baseText.Contains("DIAGRAM / HÌNH ẢNH", StringComparison.OrdinalIgnoreCase)
+                ? baseText
+                : ArtifactDiagramText.AppendDiagramCaptions(baseText, fallback);
+        }
     }
 
     private static List<ArtifactSnapshot> ReadArtifactSnapshots(string? json)
@@ -769,7 +954,8 @@ public sealed class SprintSimulationService(
         ArtifactType ArtifactType,
         int VersionNo,
         string? PlainTextContent,
-        DateTimeOffset SubmittedAt);
+        DateTimeOffset SubmittedAt,
+        string? StructuredContentJson = null);
 
     private sealed record ArtifactSnapshot(
         int ArtifactId,

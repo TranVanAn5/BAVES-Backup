@@ -15,6 +15,32 @@ public interface IAssessmentRepository
         CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<BabokTaskDto>> GetBabokTasksAsync(
+        CancellationToken cancellationToken = default,
+        string? search = null,
+        string? knowledgeAreaCode = null);
+
+    Task<BabokTask?> GetBabokTaskTrackedAsync(
+        int id,
+        CancellationToken cancellationToken = default);
+
+    Task<bool> BabokTaskCodeExistsAsync(
+        string babokVersion,
+        string code,
+        int? exceptId,
+        CancellationToken cancellationToken = default);
+
+    Task<int> CountCriteriaForBabokTaskAsync(
+        int babokTaskId,
+        CancellationToken cancellationToken = default);
+
+    Task<BabokTaskDto> AddBabokTaskAsync(
+        BabokTask task,
+        CancellationToken cancellationToken = default);
+
+    Task SaveBabokTaskAsync(CancellationToken cancellationToken = default);
+
+    Task DeleteBabokTaskAsync(
+        BabokTask task,
         CancellationToken cancellationToken = default);
 
     Task<bool> AllBabokTasksExistAsync(

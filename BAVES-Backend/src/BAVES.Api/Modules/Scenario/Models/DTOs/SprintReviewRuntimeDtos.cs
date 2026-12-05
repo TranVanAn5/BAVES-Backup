@@ -23,3 +23,17 @@ public sealed class SprintReviewRuntimeSummary
     public string CompressedDigest { get; set; } = "";
     public bool NextSprintUnlocked { get; set; } = true;
 }
+
+public sealed class DescribeDiagramsRuntimeResponse
+{
+    public string? RequestId { get; set; }
+    public List<DescribeDiagramCaptionDto> Captions { get; set; } = [];
+    public string? Error { get; set; }
+}
+
+public sealed class DescribeDiagramCaptionDto
+{
+    public string ImageId { get; set; } = "";
+    public string Caption { get; set; } = "";
+    public bool UsedAltText { get; set; }
+}

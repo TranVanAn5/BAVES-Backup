@@ -51,6 +51,30 @@ public class OrdersController : ControllerBase
     }
 
     /// <summary>
+    /// Quản trị xem toàn bộ đơn thanh toán của học viên, doanh thu và đơn có vấn đề.
+    /// </summary>
+    [HttpGet("admin")]
+    [Authorize(Roles = "ADMIN")]
+    [ProducesResponseType(typeof(AdminPaymentListDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> GetAdminPayments(
+        [FromQuery] string? search,
+        [FromQuery] string? status,
+        [FromQuery] int? page,
+        [FromQuery] int? pageSize,
+        CancellationToken ct)
+    {
+        var result = await _orderService.ListForAdminAsync(
+            search,
+            status,
+            page ?? 1,
+            pageSize ?? 8,
+            ct);
+        return Ok(result);
+    }
+
+    /// <summary>
     /// Lấy trạng thái đơn hàng theo ID (Dùng cho giao diện Polling sau khi thanh toán).
     /// </summary>
     [HttpGet("{id:int}")]

@@ -20,7 +20,7 @@ public class MockPaymentGateway : IPaymentGateway
         return Task.FromResult(new PaymentLinkResult(checkoutUrl, qrCode, paymentLinkId));
     }
 
-    public bool VerifyWebhookSignature(PayOsWebhookPayload payload)
+    public bool VerifyWebhookSignature(PayOsWebhookPayload payload, string? rawBody = null)
     {
         // Mock gateway luôn coi signature hợp lệ trừ khi signature == "INVALID_TEST_SIGNATURE"
         return payload.Signature != "INVALID_TEST_SIGNATURE";

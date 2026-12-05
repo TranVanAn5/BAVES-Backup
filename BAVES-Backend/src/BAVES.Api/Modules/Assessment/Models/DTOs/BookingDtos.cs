@@ -4,8 +4,7 @@ namespace BAVES.Api.Modules.Assessment.Models.DTOs;
 
 public record CreateExpertBookingRequest(
     int ReviewRequestId,
-    DateTimeOffset? ScheduledStartTime,
-    DateTimeOffset? ScheduledEndTime,
+    int AvailabilitySlotId,
     string? LearnerNote
 );
 
@@ -34,6 +33,7 @@ public record ExpertBookingDto(
     int SubmissionId,
     int LearnerId,
     int ExpertId,
+    int? AvailabilitySlotId,
     BookingStatus Status,
     DateTimeOffset? ScheduledStartTime,
     DateTimeOffset? ScheduledEndTime,
@@ -41,7 +41,17 @@ public record ExpertBookingDto(
     DateTimeOffset? ActualEndTime,
     string? LearnerNote,
     string? ExpertSummaryNote,
-    DateTimeOffset CreatedAt
+    bool AutoClosed,
+    DateTimeOffset CreatedAt,
+    bool LearnerCancelUsed = false,
+    bool ExpertRescheduleUsed = false,
+    bool CanLearnerCancel = false,
+    bool CanExpertReschedule = false,
+    string? LearnerName = null
+);
+
+public record ExpertRescheduleBookingRequest(
+    string? Reason
 );
 
 public record BookingChatDossierDto(

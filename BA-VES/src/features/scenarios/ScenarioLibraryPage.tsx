@@ -46,7 +46,7 @@ export function ScenarioLibraryPage({
   embedded?: boolean;
   hideFilters?: boolean;
 }) {
-  const { setCurrentScenarioVersionId } = useApp();
+  const { selectScenarioWorkspace } = useApp();
 
   // FE-06: 3-Tier Filter State directly from API
   const [industries, setIndustries] = useState<IndustryItem[]>([]);
@@ -192,7 +192,7 @@ export function ScenarioLibraryPage({
 
   const handleSelectScenario = (scenario: LocalScenarioItem) => {
     if (scenario.scenarioVersionId) {
-      setCurrentScenarioVersionId(scenario.scenarioVersionId);
+      void selectScenarioWorkspace(scenario.scenarioVersionId, scenario.title);
     }
     // Free / owned → vào detail; chưa mua → vẫn vào detail để CTA mua đúng kịch bản
     navigate("scenario-detail");

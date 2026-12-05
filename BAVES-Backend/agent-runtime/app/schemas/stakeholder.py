@@ -113,6 +113,9 @@ class SprintArtifactDto(BaseModel):
     templateCode: Optional[str] = None
     title: str
     versionNo: int = 1
+    # From Sprint 2+: true = first required this sprint; true carry-forward = prior sprint DEL at latest submit
+    isNewThisSprint: bool = False
+    isCarryForward: bool = False
     sections: List[SprintArtifactSectionDto] = []
 
 class SprintReviewMessageDto(BaseModel):
@@ -148,6 +151,8 @@ class SprintReviewRequest(BaseModel):
     requiredDeliverableCodes: List[str] = []
     missingDeliverableCodes: List[str] = []
     newDeliverableCodes: List[str] = []
+    # DEL codes from earlier sprints that must still be graded (latest submitted version)
+    carryForwardDeliverableCodes: List[str] = []
     priorArtifactsForComparison: List[SprintArtifactDto] = []
     interviewExcerpts: List[SprintReviewMessageDto] = []
     priorSprintDigests: List[PriorSprintDigestDto] = []

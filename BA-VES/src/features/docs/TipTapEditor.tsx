@@ -1,5 +1,6 @@
-import { useEffect, useState, useMemo, useRef } from "react";
+﻿import { useEffect, useState, useMemo, useRef } from "react";
 import { createPortal } from "react-dom";
+import { systemConfirm } from "../../utils/systemConfirm";
 import { useEditor, EditorContent } from "@tiptap/react";
 import StarterKit from "@tiptap/starter-kit";
 import { Table } from "@tiptap/extension-table";
@@ -12,8 +13,14 @@ import TaskItem from "@tiptap/extension-task-item";
 import Placeholder from "@tiptap/extension-placeholder";
 import { TextStyle } from "@tiptap/extension-text-style";
 import Color from "@tiptap/extension-color";
+import TextAlign from "@tiptap/extension-text-align";
+import FontFamily from "@tiptap/extension-font-family";
+import Image from "@tiptap/extension-image";
+import Underline from "@tiptap/extension-underline";
 import { Pagination, createPageLayout } from "tiptap-a4-pagination";
 import "tiptap-a4-pagination/styles.css";
+import { FontSize } from "./tiptapFontSize";
+import { exitTable } from "./tiptapTableExit";
 
 import {
   ArrowLeft,
@@ -58,7 +65,42 @@ import {
   Columns,
   Trash2,
   RotateCcw,
+  RefreshCw,
+  AlignLeft,
+  AlignCenter,
+  AlignRight,
+  AlignJustify,
+  ImagePlus,
+  CornerDownLeft,
+  Baseline,
+  PaintBucket,
 } from "lucide-react";
+
+const DOC_TEXT_COLORS = [
+  { label: "Mặc định", value: "" },
+  { label: "Đen", value: "#172b4d" },
+  { label: "Xám", value: "#5e6c84" },
+  { label: "Đỏ", value: "#de350b" },
+  { label: "Cam", value: "#ff8b00" },
+  { label: "Vàng", value: "#ff991f" },
+  { label: "Xanh lá", value: "#00875a" },
+  { label: "Xanh dương", value: "#0052cc" },
+  { label: "Tím", value: "#6554c0" },
+  { label: "Hồng", value: "#e774bb" },
+  { label: "Trắng", value: "#ffffff" },
+] as const;
+
+const DOC_BG_COLORS = [
+  { label: "Không tô", value: "" },
+  { label: "Vàng", value: "#fff3b0" },
+  { label: "Cam nhạt", value: "#ffe2bd" },
+  { label: "Đỏ nhạt", value: "#ffd2cc" },
+  { label: "Xanh lá nhạt", value: "#d3f1e0" },
+  { label: "Xanh dương nhạt", value: "#d6e6ff" },
+  { label: "Tím nhạt", value: "#e3daff" },
+  { label: "Hồng nhạt", value: "#f9d6eb" },
+  { label: "Xám nhạt", value: "#ebecf0" },
+] as const;
 
 import type { RouteKey } from "../../types/models";
 import {
@@ -73,6 +115,7 @@ import {
 import { useApp } from "../../contexts/AppContext";
 import {
   artifactService,
+  resolveDocImageUrl,
   type ArtifactDto,
   type ArtifactTemplateDto,
 } from "../../services/artifactService";
@@ -82,10 +125,143 @@ const STORAGE_TITLE_KEY = "baves_docs_workspace_title";
 const STORAGE_STATUS_KEY = "baves_docs_workspace_status";
 const STORAGE_TEMPLATE_ID_KEY = "baves_docs_workspace_template_id";
 const STORAGE_ARTIFACT_ID_KEY = "baves_docs_current_artifact_id";
+const STORAGE_LAST_TEMPLATE_KEY = "baves_docs_last_template";
+
+const LEGACY_GLOBAL_DOC_KEYS = [
+  STORAGE_HTML_KEY,
+  STORAGE_TITLE_KEY,
+  STORAGE_STATUS_KEY,
+  STORAGE_TEMPLATE_ID_KEY,
+  STORAGE_ARTIFACT_ID_KEY,
+] as const;
 
 type DocStatus = "DRAFT" | "IN REVIEW" | "APPROVED" | "NEEDS REVISION";
 
 const DRAFT_FORMAT = "tiptap-html-v1";
+const LEGACY_TEMPLATE_MAP: Record<string, string> = {
+  "problem-statement": "del-01",
+  bap: "del-02",
+  "stakeholder-analysis": "del-03",
+  "elicitation-notes": "del-04",
+  brd: "del-05",
+  "bpmn-process": "del-06",
+  "srs-usecases": "del-07",
+  rtm: "del-08",
+};
+
+function normalizeTemplateKey(templateId: string | null | undefined) {
+  const raw = (templateId || "del-01").trim().toLowerCase();
+  return LEGACY_TEMPLATE_MAP[raw] || raw;
+}
+
+/**
+ * Draft cache is scoped by session AND template so DEL-02 never opens as DEL-03
+ * (and OmniMart #9 never overwrites MegaFashion #8).
+ */
+function scopedDocKey(
+  base: string,
+  sessionId: number | null | undefined,
+  templateId?: string | null
+) {
+  const sid = sessionId == null ? "nosession" : `s${sessionId}`;
+  const tid = normalizeTemplateKey(templateId);
+  return `${base}::${sid}::${tid}`;
+}
+
+function sessionOnlyKey(base: string, sessionId: number | null | undefined) {
+  return sessionId == null ? `${base}::nosession` : `${base}::s${sessionId}`;
+}
+
+function readScopedDoc(
+  base: string,
+  sessionId: number | null | undefined,
+  templateId?: string | null
+) {
+  return localStorage.getItem(scopedDocKey(base, sessionId, templateId));
+}
+
+function writeScopedDoc(
+  base: string,
+  sessionId: number | null | undefined,
+  value: string,
+  templateId?: string | null
+) {
+  localStorage.setItem(scopedDocKey(base, sessionId, templateId), value);
+}
+
+function removeScopedDoc(
+  base: string,
+  sessionId: number | null | undefined,
+  templateId?: string | null
+) {
+  localStorage.removeItem(scopedDocKey(base, sessionId, templateId));
+}
+
+function readLastTemplateId(sessionId: number | null | undefined) {
+  return normalizeTemplateKey(
+    localStorage.getItem(sessionOnlyKey(STORAGE_LAST_TEMPLATE_KEY, sessionId)) || "del-01"
+  );
+}
+
+function writeLastTemplateId(sessionId: number | null | undefined, templateId: string) {
+  localStorage.setItem(
+    sessionOnlyKey(STORAGE_LAST_TEMPLATE_KEY, sessionId),
+    normalizeTemplateKey(templateId)
+  );
+}
+
+function clearLegacyGlobalDocKeys() {
+  for (const key of LEGACY_GLOBAL_DOC_KEYS) {
+    localStorage.removeItem(key);
+  }
+}
+
+/** Migrate old session-only / global drafts into session+template keys once. */
+function migrateLegacyGlobalDraft(sessionId: number | null | undefined, templateId: string) {
+  const tid = normalizeTemplateKey(templateId);
+  const sessionLegacyHtml = localStorage.getItem(
+    sessionId == null ? `${STORAGE_HTML_KEY}::nosession` : `${STORAGE_HTML_KEY}::s${sessionId}`
+  );
+  const globalHtml = localStorage.getItem(STORAGE_HTML_KEY);
+  const sourceHtml = sessionLegacyHtml || globalHtml;
+  if (sourceHtml?.trim() && !readScopedDoc(STORAGE_HTML_KEY, sessionId, tid)) {
+    writeScopedDoc(STORAGE_HTML_KEY, sessionId, sourceHtml, tid);
+    const title =
+      localStorage.getItem(
+        sessionId == null ? `${STORAGE_TITLE_KEY}::nosession` : `${STORAGE_TITLE_KEY}::s${sessionId}`
+      ) || localStorage.getItem(STORAGE_TITLE_KEY);
+    const status =
+      localStorage.getItem(
+        sessionId == null ? `${STORAGE_STATUS_KEY}::nosession` : `${STORAGE_STATUS_KEY}::s${sessionId}`
+      ) || localStorage.getItem(STORAGE_STATUS_KEY);
+    const artifactId =
+      localStorage.getItem(
+        sessionId == null
+          ? `${STORAGE_ARTIFACT_ID_KEY}::nosession`
+          : `${STORAGE_ARTIFACT_ID_KEY}::s${sessionId}`
+      ) || localStorage.getItem(STORAGE_ARTIFACT_ID_KEY);
+    if (title) writeScopedDoc(STORAGE_TITLE_KEY, sessionId, title, tid);
+    if (status) writeScopedDoc(STORAGE_STATUS_KEY, sessionId, status, tid);
+    writeScopedDoc(STORAGE_TEMPLATE_ID_KEY, sessionId, tid, tid);
+    if (artifactId) writeScopedDoc(STORAGE_ARTIFACT_ID_KEY, sessionId, artifactId, tid);
+    writeLastTemplateId(sessionId, tid);
+  }
+  clearLegacyGlobalDocKeys();
+}
+
+function sanitizeStoredHtml(savedHtml: string | null): string | null {
+  if (!savedHtml || savedHtml.trim().length <= 100) return null;
+  const looksCorrupted =
+    savedHtml.endsWith('<div style=\\"') ||
+    savedHtml.endsWith('<div style="') ||
+    savedHtml.includes("\\n<h1>") ||
+    savedHtml.includes("&#x5C;n");
+  if (looksCorrupted) return null;
+  if (/â€¢|PhÃ¢n|Ã¡|ðŸ/.test(savedHtml)) return null;
+  return repairMojibake(savedHtml)
+    .replace(/\u2022/g, "&bull;")
+    .replace(/<div class="a4-page-break"[\s\S]*?<\/div><\/div>/g, "");
+}
 
 /** Pack TipTap HTML + JSON so reopen/submit keeps headings & tables. */
 function packDraftStructuredContent(html: string, json: unknown, extra?: Record<string, unknown>) {
@@ -156,21 +332,61 @@ const EMPTY_DOC_TEMPLATE: JiraDocTemplate = {
 };
 
 export function TipTapEditor({ navigate }: TipTapEditorProps) {
-  const { currentSessionId, setCurrentSubmissionId, activeDocTarget, setActiveDocTarget } = useApp();
+  const {
+    currentSessionId,
+    setCurrentSubmissionId,
+    activeDocTarget,
+    setActiveDocTarget,
+    isWorkspaceReadOnly,
+    workspaceReturnRoute,
+    setWorkspaceReturnRoute,
+    reopenCurrentSession,
+  } = useApp();
+  const [isReopening, setIsReopening] = useState(false);
 
-  const [docTitle, setDocTitle] = useState("PRB-2026: Tuyên ngôn Vấn đề & Cơ hội Cải tiến Đồng bộ Tồn kho Đa kênh");
-  const [docStatus, setDocStatus] = useState<DocStatus>("DRAFT");
-  const [selectedTemplateId, setSelectedTemplateId] = useState(() => localStorage.getItem(STORAGE_TEMPLATE_ID_KEY) || "del-01");
+  const initialTemplateId = readLastTemplateId(currentSessionId);
+  const [docTitle, setDocTitle] = useState(() => {
+    return (
+      readScopedDoc(STORAGE_TITLE_KEY, currentSessionId, initialTemplateId) ||
+      "Tài liệu phân tích nghiệp vụ"
+    );
+  });
+  const [docStatus, setDocStatus] = useState<DocStatus>(() => {
+    return (
+      (readScopedDoc(STORAGE_STATUS_KEY, currentSessionId, initialTemplateId) as DocStatus | null) ||
+      "DRAFT"
+    );
+  });
+  const [selectedTemplateId, setSelectedTemplateId] = useState(initialTemplateId);
   const [docTemplates, setDocTemplates] = useState<JiraDocTemplate[]>([]);
   const [templatesLoading, setTemplatesLoading] = useState(true);
   const [templatesError, setTemplatesError] = useState<string | null>(null);
   const [pageCount, setPageCount] = useState(1);
-
+  const [workspaceReady, setWorkspaceReady] = useState(false);
 
   const [backendArtifactId, setBackendArtifactId] = useState<number | null>(() => {
-    const saved = localStorage.getItem(STORAGE_ARTIFACT_ID_KEY);
+    const saved = readScopedDoc(STORAGE_ARTIFACT_ID_KEY, currentSessionId, initialTemplateId);
     return saved ? parseInt(saved, 10) : null;
   });
+
+  /** Session + template that currently own editor HTML. */
+  const persistSessionRef = useRef<number | null>(currentSessionId);
+  const persistTemplateRef = useRef<string>(initialTemplateId);
+  const suppressPersistRef = useRef(false);
+  const pendingDocTargetRef = useRef(activeDocTarget);
+  const docTitleRef = useRef(docTitle);
+  const docStatusRef = useRef(docStatus);
+  const selectedTemplateIdRef = useRef(selectedTemplateId);
+  const backendArtifactIdRef = useRef(backendArtifactId);
+  const docTemplatesRef = useRef(docTemplates);
+  docTitleRef.current = docTitle;
+  docStatusRef.current = docStatus;
+  selectedTemplateIdRef.current = selectedTemplateId;
+  backendArtifactIdRef.current = backendArtifactId;
+  docTemplatesRef.current = docTemplates;
+  if (activeDocTarget) {
+    pendingDocTargetRef.current = activeDocTarget;
+  }
 
   const [showStatusMenu, setShowStatusMenu] = useState(false);
   const [isTemplateModalOpen, setIsTemplateModalOpen] = useState(false);
@@ -183,6 +399,8 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
   const [completedChecklist, setCompletedChecklist] = useState<Record<string, boolean>>({});
   const [tableMenuOpen, setTableMenuOpen] = useState(false);
   const [tableMenuPos, setTableMenuPos] = useState<{ top: number; left: number } | null>(null);
+  const imageInputRef = useRef<HTMLInputElement>(null);
+  const editorRef = useRef<ReturnType<typeof useEditor>>(null);
   const tableButtonRef = useRef<HTMLButtonElement>(null);
   const tableMenuRef = useRef<HTMLDivElement>(null);
 
@@ -207,30 +425,14 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
     return docTemplates.find((t) => t.id === selectedTemplateId) || docTemplates[0] || EMPTY_DOC_TEMPLATE;
   }, [docTemplates, selectedTemplateId]);
 
-  // Initial content: local draft only; templates come from API after mount
+  // Empty shell until session+template load effect fills content.
   const initialContent = useMemo(() => {
-    let savedHtml = localStorage.getItem(STORAGE_HTML_KEY);
-    if (savedHtml && savedHtml.trim().length > 100) {
-      const looksCorrupted =
-        savedHtml.endsWith('<div style=\\"') ||
-        savedHtml.endsWith('<div style="') ||
-        savedHtml.includes('\\n<h1>') ||
-        savedHtml.includes('&#x5C;n');
-      if (looksCorrupted) {
-        localStorage.removeItem(STORAGE_HTML_KEY);
-        return "<p></p>";
-      }
-      // Drop drafts that still contain seed encoding garbage (â€¢ / PhÃ¢n…)
-      if (/â€¢|PhÃ¢n|Ã¡|ðŸ/.test(savedHtml)) {
-        localStorage.removeItem(STORAGE_HTML_KEY);
-        return "<p></p>";
-      }
-      savedHtml = repairMojibake(savedHtml)
-        .replace(/\u2022/g, "&bull;")
-        .replace(/<div class="a4-page-break"[\s\S]*?<\/div><\/div>/g, "");
-      return savedHtml;
-    }
-    return "<p></p>";
+    migrateLegacyGlobalDraft(currentSessionId, initialTemplateId);
+    return (
+      sanitizeStoredHtml(readScopedDoc(STORAGE_HTML_KEY, currentSessionId, initialTemplateId)) ||
+      "<p></p>"
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- only seed at mount
   }, []);
 
   // Load DEL-01..DEL-08 templates from API (no FE mock)
@@ -245,22 +447,16 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
         if (cancelled) return;
         setDocTemplates(mapped);
 
-        const savedId = localStorage.getItem(STORAGE_TEMPLATE_ID_KEY);
-        const legacyMap: Record<string, string> = {
-          "problem-statement": "del-01",
-          bap: "del-02",
-          "stakeholder-analysis": "del-03",
-          "elicitation-notes": "del-04",
-          brd: "del-05",
-          "bpmn-process": "del-06",
-          "srs-usecases": "del-07",
-          rtm: "del-08",
-        };
-        const preferred = legacyMap[savedId || ""] || savedId || "del-01";
+        const preferred = normalizeTemplateKey(
+          pendingDocTargetRef.current?.templateId ||
+            persistTemplateRef.current ||
+            readLastTemplateId(persistSessionRef.current)
+        );
         const matched = mapped.find((x) => x.id === preferred) || mapped[0];
-        if (matched) {
+        if (matched && !pendingDocTargetRef.current) {
           setSelectedTemplateId(matched.id);
-          localStorage.setItem(STORAGE_TEMPLATE_ID_KEY, matched.id);
+          persistTemplateRef.current = matched.id;
+          writeLastTemplateId(persistSessionRef.current, matched.id);
         }
       } catch (err: any) {
         if (!cancelled) {
@@ -291,6 +487,7 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
           },
         },
       }),
+      Underline,
       Table.configure({
         resizable: true,
       }),
@@ -309,22 +506,118 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
       }),
       TextStyle,
       Color,
+      FontFamily,
+      FontSize,
+      TextAlign.configure({
+        types: ["heading", "paragraph"],
+        alignments: ["left", "center", "right", "justify"],
+      }),
+      Image.configure({
+        inline: false,
+        allowBase64: true,
+        HTMLAttributes: {
+          class: "baves-doc-image",
+        },
+      }),
       Pagination.configure({
         pageSelector: ".baves-a4-page",
       }),
     ],
     content: initialContent,
+    editable: !isWorkspaceReadOnly,
     editorProps: {
       attributes: {
         class: "tiptap prose prose-slate max-w-none focus:outline-none text-slate-800 text-[14px] leading-relaxed",
       },
+      handleKeyDown: (_view, event) => {
+        // Ctrl/Cmd+Enter inside a table → jump out and keep writing below
+        if ((event.ctrlKey || event.metaKey) && event.key === "Enter") {
+          if (exitTable(editorRef.current)) {
+            event.preventDefault();
+            return true;
+          }
+        }
+        return false;
+      },
     },
-    onUpdate: ({ editor }) => {
-      // Auto-save HTML content locally
-      const html = editor.getHTML();
-      localStorage.setItem(STORAGE_HTML_KEY, html);
+    onUpdate: ({ editor: ed }) => {
+      if (suppressPersistRef.current) return;
+      writeScopedDoc(
+        STORAGE_HTML_KEY,
+        persistSessionRef.current,
+        ed.getHTML(),
+        persistTemplateRef.current
+      );
     },
   });
+  editorRef.current = editor;
+
+  useEffect(() => {
+    if (!editor) return;
+    editor.setEditable(!isWorkspaceReadOnly);
+  }, [editor, isWorkspaceReadOnly]);
+
+  const buildPlainTextWithDiagramNotes = () => {
+    if (!editor) return "";
+    const text = editor.getText().trim();
+    const diagrams: string[] = [];
+    editor.state.doc.descendants((node) => {
+      if (node.type.name !== "image") return;
+      const alt = String(node.attrs?.alt || "").trim();
+      const title = String(node.attrs?.title || "").trim();
+      const note = alt || title;
+      if (note) diagrams.push(note);
+      else diagrams.push("Diagram không có chú thích (AI sẽ cố mô tả khi Review).");
+    });
+    if (diagrams.length === 0) return text;
+    const block = [
+      "",
+      "=== DIAGRAM / HÌNH ẢNH TRONG TÀI LIỆU ===",
+      ...diagrams.map((d, i) => `[Diagram ${i + 1}] ${d}`),
+    ].join("\n");
+    return `${text}\n${block}`.trim();
+  };
+
+  const insertImageFromFile = async (file: File) => {
+    if (!editor) return;
+    if (!file.type.startsWith("image/")) {
+      showToast("Chỉ hỗ trợ tệp ảnh (PNG, JPG, WEBP, GIF…).");
+      return;
+    }
+    const maxBytes = 2.5 * 1024 * 1024;
+    if (file.size > maxBytes) {
+      showToast("Ảnh quá lớn (tối đa ~2.5MB). Hãy nén ảnh rồi thử lại.");
+      return;
+    }
+    if (!currentSessionId) {
+      showToast("Cần mở phiên mô phỏng trước khi chèn ảnh (ảnh lưu trên server theo phiên).");
+      return;
+    }
+
+    const caption = window.prompt(
+      "Chú thích diagram (bắt buộc nếu Docs có nhiều hình — AI chấm theo chú thích này). Ví dụ: Use Case Diagram — đặt hàng online gồm Customer, Order, Payment.",
+      file.name.replace(/\.[^.]+$/, "")
+    );
+    const alt = (caption || "").trim() || file.name;
+
+    try {
+      const uploaded = await artifactService.uploadDocImage(currentSessionId, file);
+      // File nằm wwwroot; Docs chỉ giữ URL (không nhúng base64).
+      const src = resolveDocImageUrl(uploaded.url);
+      if (editor.isActive("table")) {
+        exitTable(editor);
+      }
+      editor
+        .chain()
+        .focus()
+        .setImage({ src, alt, title: alt })
+        .insertContent(`<p><em>Hình: ${alt.replace(/[<>&]/g, "")}</em></p>`)
+        .run();
+    } catch (err) {
+      const message = err instanceof Error ? err.message : "Không upload được ảnh.";
+      showToast(message);
+    }
+  };
 
   // Activate A4 pagination layout and listen for page count updates
   useEffect(() => {
@@ -346,27 +639,6 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
     };
   }, [editor]);
 
-
-  // Load saved title & status on mount
-  useEffect(() => {
-    const savedTitle = localStorage.getItem(STORAGE_TITLE_KEY);
-    const savedStatus = localStorage.getItem(STORAGE_STATUS_KEY) as DocStatus | null;
-    const savedTmplId = localStorage.getItem(STORAGE_TEMPLATE_ID_KEY);
-    const legacyMap: Record<string, string> = {
-      "problem-statement": "del-01",
-      bap: "del-02",
-      "stakeholder-analysis": "del-03",
-      "elicitation-notes": "del-04",
-      brd: "del-05",
-      "bpmn-process": "del-06",
-      "srs-usecases": "del-07",
-      rtm: "del-08",
-    };
-
-    if (savedTitle) setDocTitle(savedTitle);
-    if (savedStatus) setDocStatus(savedStatus);
-    if (savedTmplId) setSelectedTemplateId(legacyMap[savedTmplId] || savedTmplId);
-  }, []);
 
   // Table menu: fixed position (toolbar overflow-x-auto clips absolute dropdowns)
   useEffect(() => {
@@ -404,147 +676,497 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
   }, [tableMenuOpen]);
 
 
-  // When templates arrive and editor has no meaningful draft, apply selected scaffold
+  const persistLocalWorkspace = (
+    sessionId: number | null,
+    html: string,
+    title: string,
+    status: DocStatus,
+    templateId: string,
+    artifactId: number | null
+  ) => {
+    const tid = normalizeTemplateKey(templateId);
+    writeScopedDoc(STORAGE_HTML_KEY, sessionId, html, tid);
+    writeScopedDoc(STORAGE_TITLE_KEY, sessionId, title, tid);
+    writeScopedDoc(STORAGE_STATUS_KEY, sessionId, status, tid);
+    writeScopedDoc(STORAGE_TEMPLATE_ID_KEY, sessionId, tid, tid);
+    writeLastTemplateId(sessionId, tid);
+    if (artifactId) {
+      writeScopedDoc(STORAGE_ARTIFACT_ID_KEY, sessionId, String(artifactId), tid);
+    } else {
+      removeScopedDoc(STORAGE_ARTIFACT_ID_KEY, sessionId, tid);
+    }
+  };
+
+  const applyEditorContent = (content: string | Record<string, unknown>) => {
+    if (!editor) return;
+    suppressPersistRef.current = true;
+    editor.commands.setContent(content);
+    suppressPersistRef.current = false;
+  };
+
+  // Reload Docs workspace when the simulation session changes (not on every template catalog refresh).
   useEffect(() => {
-    if (!editor || docTemplates.length === 0) return;
-    const saved = localStorage.getItem(STORAGE_HTML_KEY);
-    if (saved && saved.trim().length > 100) return;
-    const tmpl = docTemplates.find((x) => x.id === selectedTemplateId) || docTemplates[0];
-    if (!tmpl?.skeletonHtmlContent) return;
-    editor.commands.setContent(tmpl.skeletonHtmlContent);
-    setDocTitle(tmpl.defaultTitle);
-    localStorage.setItem(STORAGE_HTML_KEY, tmpl.skeletonHtmlContent);
-    localStorage.setItem(STORAGE_TITLE_KEY, tmpl.defaultTitle);
-    localStorage.setItem(STORAGE_TEMPLATE_ID_KEY, tmpl.id);
-  }, [docTemplates, editor, selectedTemplateId]);
+    if (!editor) return;
+    let cancelled = false;
 
-  // Handle direct navigation to edit a specific doc from ArtifactsPage
-  useEffect(() => {
-    if (!activeDocTarget || !editor) return;
+    const switchWorkspace = async () => {
+      const previousSessionId = persistSessionRef.current;
+      const previousTemplateId = persistTemplateRef.current;
 
-    const targetCode = activeDocTarget.templateId.toLowerCase();
-    const matched = docTemplates.find(
-      (t) =>
-        t.id.toLowerCase() === targetCode ||
-        t.templateCode.toLowerCase() === targetCode ||
-        t.issueKeyPrefix.toLowerCase() === targetCode
-    );
-
-    if (matched) {
-      setSelectedTemplateId(matched.id);
-      localStorage.setItem(STORAGE_TEMPLATE_ID_KEY, matched.id);
-
-      if (activeDocTarget.artifactId) {
-        setBackendArtifactId(activeDocTarget.artifactId);
-        localStorage.setItem(STORAGE_ARTIFACT_ID_KEY, String(activeDocTarget.artifactId));
-
-        if (currentSessionId) {
-          void (async () => {
-            try {
-              const arts = await artifactService.getSessionArtifacts(currentSessionId);
-              const foundArt = arts.find((a) => a.id === activeDocTarget.artifactId);
-              if (!foundArt) return;
-
-              setDocTitle(foundArt.title);
-              const rich = extractRichDocContent(foundArt.draftStructuredContentJson);
-              if (rich) {
-                editor.commands.setContent(rich);
-                localStorage.setItem(STORAGE_HTML_KEY, typeof rich === "string" ? rich : editor.getHTML());
-                showToast(`📂 Đã mở bản làm việc "${foundArt.title}"!`);
-                return;
-              }
-
-              try {
-                const versions = await artifactService.getVersions(foundArt.id);
-                const latest = versions[0];
-                const versionRich = extractRichDocContent(latest?.structuredContentJson);
-                if (versionRich) {
-                  editor.commands.setContent(versionRich);
-                  localStorage.setItem(STORAGE_HTML_KEY, editor.getHTML());
-                  showToast(`📂 Đã mở phiên bản đã nộp của "${foundArt.title}" (giữ format).`);
-                  return;
-                }
-              } catch {
-                // ignore version lookup errors
-              }
-
-              if (foundArt.draftPlainTextContent) {
-                editor.commands.setContent(
-                  `<p>${escapeHtmlText(foundArt.draftPlainTextContent).replace(/\n/g, "<br/>")}</p>`
-                );
-                showToast(
-                  `⚠️ Chỉ có bản plain text của "${foundArt.title}". Dùng chèn template nếu cần lấy lại khung BAP.`
-                );
-              }
-            } catch {
-              // ignore
-            }
-          })();
+      if (previousSessionId != null && previousSessionId !== currentSessionId) {
+        persistLocalWorkspace(
+          previousSessionId,
+          editor.getHTML(),
+          docTitleRef.current,
+          docStatusRef.current,
+          previousTemplateId,
+          backendArtifactIdRef.current
+        );
+        try {
+          const prevArtifactId = backendArtifactIdRef.current;
+          if (prevArtifactId) {
+            await artifactService.updateDraft(prevArtifactId, {
+              draftStructuredContentJson: packDraftStructuredContent(editor.getHTML(), editor.getJSON()),
+              draftPlainTextContent: editor.getText(),
+            });
+          }
+        } catch {
+          // local cache already saved
         }
+      }
+
+      if (cancelled) return;
+
+      setWorkspaceReady(false);
+      persistSessionRef.current = currentSessionId;
+
+      // Artifacts "Chỉnh sửa" wins — don't preload last template (often DEL-03) over DEL-02.
+      if (pendingDocTargetRef.current) {
+        if (!cancelled) setWorkspaceReady(true);
+        return;
+      }
+
+      const templates = docTemplatesRef.current;
+      const localTmpl = readLastTemplateId(currentSessionId);
+      persistTemplateRef.current = localTmpl;
+
+      const localHtml = sanitizeStoredHtml(readScopedDoc(STORAGE_HTML_KEY, currentSessionId, localTmpl));
+      const localTitle = readScopedDoc(STORAGE_TITLE_KEY, currentSessionId, localTmpl);
+      const localStatus = readScopedDoc(STORAGE_STATUS_KEY, currentSessionId, localTmpl) as DocStatus | null;
+      const localArtifactRaw = readScopedDoc(STORAGE_ARTIFACT_ID_KEY, currentSessionId, localTmpl);
+      const localArtifactId = localArtifactRaw ? parseInt(localArtifactRaw, 10) : null;
+
+      if (localHtml) {
+        applyEditorContent(localHtml);
+        if (localTitle) setDocTitle(localTitle);
+        if (localStatus) setDocStatus(localStatus);
+        setSelectedTemplateId(localTmpl);
+        setBackendArtifactId(Number.isFinite(localArtifactId) ? localArtifactId : null);
+        if (!cancelled) setWorkspaceReady(true);
+        return;
+      }
+
+      if (!currentSessionId) {
+        const tmpl =
+          templates.find((x) => x.id === localTmpl) ||
+          templates.find((x) => x.id === "del-02") ||
+          templates[0];
+        if (tmpl?.skeletonHtmlContent) {
+          applyEditorContent(tmpl.skeletonHtmlContent);
+          setDocTitle(tmpl.defaultTitle);
+          setSelectedTemplateId(tmpl.id);
+          persistTemplateRef.current = tmpl.id;
+          setDocStatus("DRAFT");
+          setBackendArtifactId(null);
+          persistLocalWorkspace(null, tmpl.skeletonHtmlContent, tmpl.defaultTitle, "DRAFT", tmpl.id, null);
+        } else {
+          applyEditorContent("<p></p>");
+          setBackendArtifactId(null);
+        }
+        if (!cancelled) setWorkspaceReady(true);
+        return;
+      }
+
+      try {
+        const arts = await artifactService.getSessionArtifacts(currentSessionId);
+        if (cancelled || pendingDocTargetRef.current) {
+          if (!cancelled) setWorkspaceReady(true);
+          return;
+        }
+
+        const preferredCode =
+          templates.find((t) => t.id === localTmpl)?.templateCode ||
+          localTmpl.toUpperCase() ||
+          "DEL-02";
+
+        const foundArt =
+          (localArtifactId ? arts.find((a) => a.id === localArtifactId) : undefined) ||
+          arts.find((a) => (a.templateCode || "").toUpperCase() === preferredCode.toUpperCase());
+
+        if (foundArt) {
+          const matchedTmpl =
+            templates.find(
+              (t) =>
+                t.templateCode.toLowerCase() === (foundArt.templateCode || "").toLowerCase() ||
+                t.id.toLowerCase() === (foundArt.templateCode || "").toLowerCase()
+            ) || templates.find((t) => t.id === localTmpl);
+
+          const tid = matchedTmpl?.id || localTmpl;
+          setDocTitle(foundArt.title);
+          setBackendArtifactId(foundArt.id);
+          setSelectedTemplateId(tid);
+          persistTemplateRef.current = tid;
+
+          const rich = extractRichDocContent(foundArt.draftStructuredContentJson);
+          if (rich) {
+            applyEditorContent(rich);
+            persistLocalWorkspace(
+              currentSessionId,
+              typeof rich === "string" ? rich : editor.getHTML(),
+              foundArt.title,
+              "DRAFT",
+              tid,
+              foundArt.id
+            );
+            if (!cancelled) setWorkspaceReady(true);
+            return;
+          }
+
+          try {
+            const versions = await artifactService.getVersions(foundArt.id);
+            if (cancelled || pendingDocTargetRef.current) {
+              if (!cancelled) setWorkspaceReady(true);
+              return;
+            }
+            const versionRich = extractRichDocContent(versions[0]?.structuredContentJson);
+            if (versionRich) {
+              applyEditorContent(versionRich);
+              persistLocalWorkspace(
+                currentSessionId,
+                editor.getHTML(),
+                foundArt.title,
+                "DRAFT",
+                tid,
+                foundArt.id
+              );
+              if (!cancelled) setWorkspaceReady(true);
+              return;
+            }
+          } catch {
+            // ignore
+          }
+
+          if (foundArt.draftPlainTextContent) {
+            const plainHtml = `<p>${escapeHtmlText(foundArt.draftPlainTextContent).replace(/\n/g, "<br/>")}</p>`;
+            applyEditorContent(plainHtml);
+            persistLocalWorkspace(currentSessionId, plainHtml, foundArt.title, "DRAFT", tid, foundArt.id);
+            if (!cancelled) setWorkspaceReady(true);
+            return;
+          }
+        }
+
+        const tmpl =
+          templates.find((x) => x.id === localTmpl) ||
+          templates.find((x) => x.id === "del-02") ||
+          templates[0];
+        if (tmpl?.skeletonHtmlContent) {
+          applyEditorContent(tmpl.skeletonHtmlContent);
+          setDocTitle(tmpl.defaultTitle);
+          setSelectedTemplateId(tmpl.id);
+          persistTemplateRef.current = tmpl.id;
+          setDocStatus("DRAFT");
+          setBackendArtifactId(null);
+          persistLocalWorkspace(
+            currentSessionId,
+            tmpl.skeletonHtmlContent,
+            tmpl.defaultTitle,
+            "DRAFT",
+            tmpl.id,
+            null
+          );
+        } else {
+          applyEditorContent("<p></p>");
+          setBackendArtifactId(null);
+        }
+      } catch {
+        if (!cancelled) {
+          applyEditorContent("<p></p>");
+          setBackendArtifactId(null);
+        }
+      } finally {
+        if (!cancelled) setWorkspaceReady(true);
+      }
+    };
+
+    void switchWorkspace();
+    return () => {
+      cancelled = true;
+    };
+  }, [currentSessionId, editor]);
+
+  // Open a specific DEL from Artifacts — must win over last-opened template in the session
+  useEffect(() => {
+    const target = activeDocTarget || pendingDocTargetRef.current;
+    if (!target || !editor || !workspaceReady) return;
+
+    const targetCode = normalizeTemplateKey(target.templateId);
+    const matched =
+      docTemplates.find(
+        (t) =>
+          t.id === targetCode ||
+          t.templateCode.toLowerCase() === target.templateId.toLowerCase() ||
+          t.issueKeyPrefix.toLowerCase() === target.templateId.toLowerCase()
+      ) || docTemplates.find((t) => t.id === targetCode);
+
+    // Wait until template catalog is ready so we don't fall through to wrong DEL
+    if (docTemplates.length === 0) return;
+
+    const openTarget = async () => {
+      // Flush current template draft before switching DEL within the same session
+      if (
+        persistTemplateRef.current &&
+        persistTemplateRef.current !== targetCode &&
+        persistSessionRef.current === currentSessionId
+      ) {
+        persistLocalWorkspace(
+          currentSessionId,
+          editor.getHTML(),
+          docTitleRef.current,
+          docStatusRef.current,
+          persistTemplateRef.current,
+          backendArtifactIdRef.current
+        );
+      }
+
+      if (matched) {
+        setSelectedTemplateId(matched.id);
+        persistTemplateRef.current = matched.id;
+        writeLastTemplateId(currentSessionId, matched.id);
       } else {
+        persistTemplateRef.current = targetCode;
+        setSelectedTemplateId(targetCode);
+        writeLastTemplateId(currentSessionId, targetCode);
+      }
+
+      const tid = matched?.id || targetCode;
+
+      if (target.artifactId && currentSessionId) {
+        setBackendArtifactId(target.artifactId);
+        writeScopedDoc(STORAGE_ARTIFACT_ID_KEY, currentSessionId, String(target.artifactId), tid);
+
+        try {
+          const arts = await artifactService.getSessionArtifacts(currentSessionId);
+          if (persistSessionRef.current !== currentSessionId) return;
+
+          const foundArt =
+            arts.find((a) => a.id === target.artifactId) ||
+            arts.find((a) => (a.templateCode || "").toLowerCase() === tid || (a.templateCode || "").toUpperCase() === target.templateId.toUpperCase());
+
+          if (!foundArt) {
+            if (matched) {
+              applyEditorContent(matched.skeletonHtmlContent || matched.htmlContent);
+              setDocTitle(matched.defaultTitle);
+              setBackendArtifactId(null);
+              persistLocalWorkspace(
+                currentSessionId,
+                matched.skeletonHtmlContent || matched.htmlContent,
+                matched.defaultTitle,
+                "DRAFT",
+                tid,
+                null
+              );
+            }
+            showToast(`📝 Mở template ${tid.toUpperCase()} (chưa có artifact gắn phiên).`);
+            return;
+          }
+
+          // Prefer template from the artifact itself (source of truth)
+          const artTmpl =
+            docTemplates.find(
+              (t) => t.templateCode.toLowerCase() === (foundArt.templateCode || "").toLowerCase()
+            ) || matched;
+          if (artTmpl) {
+            setSelectedTemplateId(artTmpl.id);
+            persistTemplateRef.current = artTmpl.id;
+            writeLastTemplateId(currentSessionId, artTmpl.id);
+          }
+          const finalTid = artTmpl?.id || tid;
+
+          setDocTitle(foundArt.title);
+          setBackendArtifactId(foundArt.id);
+
+          const rich = extractRichDocContent(foundArt.draftStructuredContentJson);
+          if (rich) {
+            applyEditorContent(rich);
+            persistLocalWorkspace(
+              currentSessionId,
+              typeof rich === "string" ? rich : editor.getHTML(),
+              foundArt.title,
+              "DRAFT",
+              finalTid,
+              foundArt.id
+            );
+            showToast(`📂 Đã mở ${finalTid.toUpperCase()}: "${foundArt.title}"`);
+            return;
+          }
+
+          try {
+            const versions = await artifactService.getVersions(foundArt.id);
+            if (persistSessionRef.current !== currentSessionId) return;
+            const versionRich = extractRichDocContent(versions[0]?.structuredContentJson);
+            if (versionRich) {
+              applyEditorContent(versionRich);
+              persistLocalWorkspace(
+                currentSessionId,
+                editor.getHTML(),
+                foundArt.title,
+                "DRAFT",
+                finalTid,
+                foundArt.id
+              );
+              showToast(`📂 Đã mở bản nộp ${finalTid.toUpperCase()}: "${foundArt.title}"`);
+              return;
+            }
+          } catch {
+            // ignore
+          }
+
+          if (foundArt.draftPlainTextContent) {
+            const plainHtml = `<p>${escapeHtmlText(foundArt.draftPlainTextContent).replace(/\n/g, "<br/>")}</p>`;
+            applyEditorContent(plainHtml);
+            persistLocalWorkspace(currentSessionId, plainHtml, foundArt.title, "DRAFT", finalTid, foundArt.id);
+            showToast(`⚠️ ${finalTid.toUpperCase()} chỉ có plain text.`);
+            return;
+          }
+
+          if (artTmpl) {
+            applyEditorContent(artTmpl.skeletonHtmlContent || artTmpl.htmlContent);
+            persistLocalWorkspace(
+              currentSessionId,
+              artTmpl.skeletonHtmlContent || artTmpl.htmlContent,
+              foundArt.title,
+              "DRAFT",
+              finalTid,
+              foundArt.id
+            );
+          }
+          showToast(`📝 Đang chỉnh sửa ${finalTid.toUpperCase()}: "${foundArt.title}"`);
+        } catch {
+          showToast("Không tải được artifact — thử lại từ Hồ sơ.");
+        }
+      } else if (matched) {
         setDocTitle(matched.defaultTitle);
         setBackendArtifactId(null);
-        localStorage.removeItem(STORAGE_ARTIFACT_ID_KEY);
-        editor.commands.setContent(matched.skeletonHtmlContent || matched.htmlContent);
+        removeScopedDoc(STORAGE_ARTIFACT_ID_KEY, currentSessionId, tid);
+        applyEditorContent(matched.skeletonHtmlContent || matched.htmlContent);
+        persistLocalWorkspace(
+          currentSessionId,
+          matched.skeletonHtmlContent || matched.htmlContent,
+          matched.defaultTitle,
+          "DRAFT",
+          tid,
+          null
+        );
+        showToast(`📝 Đang soạn ${matched.templateCode}: "${matched.name}"`);
       }
-      showToast(`📝 Đang chỉnh sửa tài liệu: "${matched.name}"`);
-    }
+    };
 
-    setActiveDocTarget(null);
-  }, [activeDocTarget, editor, currentSessionId, docTemplates, setActiveDocTarget]);
+    void openTarget().finally(() => {
+      pendingDocTargetRef.current = null;
+      setActiveDocTarget(null);
+    });
+  }, [activeDocTarget, editor, currentSessionId, docTemplates, setActiveDocTarget, workspaceReady]);
 
 
-  // Save Draft (Local + Backend API)
+  // Save Draft (Local + Backend API) — always bound to the session that owns the editor
   const handleSave = async (showUserToast = true): Promise<number | null> => {
     if (!editor) return null;
+    if (isWorkspaceReadOnly) {
+      if (showUserToast) {
+        showToast("Phiên đã nghiệm thu — chỉ xem. Bấm «Làm lại» để chỉnh sửa.");
+      }
+      return null;
+    }
+
+    const sessionIdForSave = persistSessionRef.current;
+    if (sessionIdForSave != null && currentSessionId != null && sessionIdForSave !== currentSessionId) {
+      if (showUserToast) {
+        showToast("Đang chuyển phiên — hãy lưu lại sau khi workspace phiên mới sẵn sàng.");
+      }
+      return null;
+    }
 
     setIsSaving(true);
     let resolvedArtifactId = backendArtifactId;
 
     try {
       const html = editor.getHTML();
-      const plainText = editor.getText();
+      const plainText = buildPlainTextWithDiagramNotes();
       const tipTapJson = editor.getJSON();
 
-      // Local storage backup (always HTML — never plain text)
-      localStorage.setItem(STORAGE_HTML_KEY, html);
-      localStorage.setItem(STORAGE_TITLE_KEY, docTitle);
-      localStorage.setItem(STORAGE_STATUS_KEY, docStatus);
-      localStorage.setItem(STORAGE_TEMPLATE_ID_KEY, selectedTemplateId);
+      const templateForSave = normalizeTemplateKey(selectedTemplateId);
+      persistTemplateRef.current = templateForSave;
+      persistLocalWorkspace(
+        sessionIdForSave,
+        html,
+        docTitle,
+        docStatus,
+        templateForSave,
+        resolvedArtifactId
+      );
 
       // Synchronize to Backend if session is active
-      if (currentSessionId) {
+      if (sessionIdForSave != null) {
         try {
           const [sessionArtifacts, backendTemplates] = await Promise.all([
-            artifactService.getSessionArtifacts(currentSessionId).catch(() => [] as ArtifactDto[]),
+            artifactService.getSessionArtifacts(sessionIdForSave).catch(() => [] as ArtifactDto[]),
             artifactService.getTemplates().catch(() => [] as ArtifactTemplateDto[]),
           ]);
 
-          let artifact = sessionArtifacts.find(
-            (a) =>
-              (resolvedArtifactId && a.id === resolvedArtifactId) ||
-              a.templateCode === activeTemplate.templateCode ||
-              a.title === docTitle
-          );
+          if (
+            persistSessionRef.current !== sessionIdForSave ||
+            persistTemplateRef.current !== templateForSave
+          ) {
+            return null;
+          }
+
+          let artifact =
+            (resolvedArtifactId
+              ? sessionArtifacts.find((a) => a.id === resolvedArtifactId)
+              : undefined) ||
+            sessionArtifacts.find(
+              (a) => (a.templateCode || "").toUpperCase() === activeTemplate.templateCode.toUpperCase()
+            );
 
           if (!artifact) {
             const matchedTemplate =
               backendTemplates.find((t) => t.code === activeTemplate.templateCode) ||
-              backendTemplates.find((t) => t.name.toLowerCase().includes(activeTemplate.issueKeyPrefix.toLowerCase())) ||
+              backendTemplates.find((t) =>
+                t.name.toLowerCase().includes(activeTemplate.issueKeyPrefix.toLowerCase())
+              ) ||
               backendTemplates[0];
 
             if (matchedTemplate) {
-              artifact = await artifactService.createSessionArtifact(currentSessionId, {
+              artifact = await artifactService.createSessionArtifact(sessionIdForSave, {
                 artifactTemplateId: matchedTemplate.id,
                 title: docTitle,
               });
             }
           }
 
-          if (artifact) {
+          if (
+            artifact &&
+            persistSessionRef.current === sessionIdForSave &&
+            persistTemplateRef.current === templateForSave
+          ) {
             resolvedArtifactId = artifact.id;
             setBackendArtifactId(artifact.id);
-            localStorage.setItem(STORAGE_ARTIFACT_ID_KEY, String(artifact.id));
+            writeScopedDoc(
+              STORAGE_ARTIFACT_ID_KEY,
+              sessionIdForSave,
+              String(artifact.id),
+              templateForSave
+            );
 
             await artifactService.updateDraft(artifact.id, {
               draftStructuredContentJson: packDraftStructuredContent(html, tipTapJson),
@@ -554,7 +1176,7 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
 
           if (showUserToast) {
             showToast(
-              `✅ Đã lưu bản nháp vào Hồ sơ bàn giao (#${resolvedArtifactId || ""})!`,
+              `✅ Đã lưu bản nháp phiên #${sessionIdForSave} vào Hồ sơ (#${resolvedArtifactId || ""})!`,
               "Nộp bài ngay →",
               () => setIsSubmitModalOpen(true)
             );
@@ -601,7 +1223,7 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
   // Submit Deliverable (Freeze Version & Submit)
   const handleConfirmSubmit = async () => {
     if (!currentSessionId) {
-      alert("Bạn chưa chọn phiên làm việc (Session). Vui lòng vào Dashboard hoặc Tình huống để bắt đầu phiên học trước khi nộp bài!");
+      showToast("Bạn chưa chọn phiên làm việc (Session). Vui lòng vào Dashboard hoặc Tình huống để bắt đầu phiên học trước khi nộp bài!");
       return;
     }
 
@@ -615,7 +1237,7 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
       }
 
       const html = editor.getHTML();
-      const plainText = editor.getText();
+      const plainText = buildPlainTextWithDiagramNotes();
       const tipTapJson = editor.getJSON();
 
       // Keep draft rich payload in sync before freeze (reopen after submit)
@@ -625,7 +1247,7 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
         }),
         draftPlainTextContent: plainText,
       });
-      localStorage.setItem(STORAGE_HTML_KEY, html);
+      writeScopedDoc(STORAGE_HTML_KEY, currentSessionId, html, persistTemplateRef.current);
 
       const frozenVersion = await artifactService.freezeVersion(targetArtifactId, {
         plainTextContent: plainText || `Tài liệu ${docTitle}`,
@@ -642,10 +1264,10 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
       }
 
       setDocStatus("IN REVIEW");
-      localStorage.setItem(STORAGE_STATUS_KEY, "IN REVIEW");
+      writeScopedDoc(STORAGE_STATUS_KEY, currentSessionId, "IN REVIEW", persistTemplateRef.current);
       setSubmitSuccessNotice(true);
     } catch (err: any) {
-      alert("Lỗi khi nộp bài: " + (err.message || "Vui lòng thử lại"));
+      showToast("Lỗi khi nộp bài: " + (err.message || "Vui lòng thử lại"));
     } finally {
       setIsSubmitting(false);
     }
@@ -655,16 +1277,33 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
   const applyTemplate = (tmpl: JiraDocTemplate, mode: "skeleton" | "sample" = "skeleton") => {
     if (!editor) return;
     try {
+      // Keep previous DEL draft before switching template inside the same session
+      if (persistTemplateRef.current && persistTemplateRef.current !== tmpl.id) {
+        persistLocalWorkspace(
+          persistSessionRef.current,
+          editor.getHTML(),
+          docTitleRef.current,
+          docStatusRef.current,
+          persistTemplateRef.current,
+          backendArtifactIdRef.current
+        );
+      }
+
       const contentToApply = mode === "skeleton" ? (tmpl.skeletonHtmlContent || tmpl.htmlContent) : tmpl.htmlContent;
-      editor.commands.setContent(contentToApply);
+      applyEditorContent(contentToApply);
 
       setDocTitle(tmpl.defaultTitle);
       setSelectedTemplateId(tmpl.id);
+      persistTemplateRef.current = tmpl.id;
       setBackendArtifactId(null);
-      localStorage.setItem(STORAGE_HTML_KEY, contentToApply);
-      localStorage.setItem(STORAGE_TITLE_KEY, tmpl.defaultTitle);
-      localStorage.setItem(STORAGE_TEMPLATE_ID_KEY, tmpl.id);
-      localStorage.removeItem(STORAGE_ARTIFACT_ID_KEY);
+      persistLocalWorkspace(
+        persistSessionRef.current,
+        contentToApply,
+        tmpl.defaultTitle,
+        docStatusRef.current,
+        tmpl.id,
+        null
+      );
       setIsTemplateModalOpen(false);
 
       if (mode === "skeleton") {
@@ -682,7 +1321,8 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
   // Open Guide drawer for template
   const openGuideForTemplate = (tmpl: JiraDocTemplate) => {
     setSelectedTemplateId(tmpl.id);
-    localStorage.setItem(STORAGE_TEMPLATE_ID_KEY, tmpl.id);
+    writeScopedDoc(STORAGE_TEMPLATE_ID_KEY, persistSessionRef.current, tmpl.id, tmpl.id);
+    writeLastTemplateId(persistSessionRef.current, tmpl.id);
     setIsGuideOpen(true);
     setIsTemplateModalOpen(false);
     showToast(`📖 Đã mở Sổ tay Hướng dẫn & Tiêu chí cho biểu mẫu "${tmpl.name}" (${tmpl.templateCode})`);
@@ -719,8 +1359,70 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
     return matchCategory && matchSearch;
   });
 
+  const handleReopenSession = async () => {
+    if (
+      !(await systemConfirm(
+        "Làm lại phiên này? Bạn sẽ chỉnh sửa được docs và tiếp tục mô phỏng.",
+        { title: "Làm lại phiên", confirmLabel: "Làm lại" }
+      ))
+    ) {
+      return;
+    }
+    setIsReopening(true);
+    try {
+      const ok = await reopenCurrentSession();
+      if (!ok) showToast("Không mở lại được phiên. Thử lại sau.");
+    } finally {
+      setIsReopening(false);
+    }
+  };
+
   return (
     <div className="flex h-screen w-screen flex-col bg-slate-100 font-sans overflow-hidden">
+      {isWorkspaceReadOnly ? (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-amber-200 bg-amber-50 px-3 py-2 sm:px-4">
+          <p className="text-xs font-semibold text-amber-950">
+            Phiên đã nghiệm thu — chỉ xem nội dung docs, không lưu / nộp / chỉnh sửa.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            {workspaceReturnRoute === "simulation-history" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setWorkspaceReturnRoute(null);
+                  navigate("simulation-history");
+                }}
+                className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-amber-300/70 bg-white px-3 text-[11px] font-bold text-amber-950"
+              >
+                <ArrowLeft size={12} />
+                Về lịch sử mô phỏng
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() =>
+                navigate(
+                  workspaceReturnRoute === "simulation-history"
+                    ? "session-artifacts-review"
+                    : "artifacts"
+                )
+              }
+              className="inline-flex h-7 items-center gap-1.5 rounded-lg border border-amber-300/70 bg-white px-3 text-[11px] font-bold text-amber-950"
+            >
+              Xem artifacts
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleReopenSession()}
+              disabled={isReopening}
+              className="inline-flex h-7 items-center gap-1.5 rounded-lg bg-[#1b365d] px-3 text-[11px] font-bold text-white disabled:opacity-60"
+            >
+              <RefreshCw size={12} className={isReopening ? "animate-spin" : ""} />
+              {isReopening ? "Đang mở lại…" : "Làm lại"}
+            </button>
+          </div>
+        </div>
+      ) : null}
       {/* Toast Notification */}
       {toast && (
         <div className="fixed bottom-6 right-6 z-50 flex items-center gap-3 rounded-xl border border-emerald-300 bg-white px-4 py-3 text-xs font-medium text-slate-800 shadow-2xl animate-fade-in select-none">
@@ -863,6 +1565,7 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
           </button>
 
           {/* Template Picker */}
+          {!isWorkspaceReadOnly && (
           <button
             onClick={() => setIsTemplateModalOpen(true)}
             className="flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50/80 hover:bg-blue-100 text-[#0052cc] px-2.5 sm:px-3 h-8 text-xs font-bold transition shadow-2xs whitespace-nowrap shrink-0"
@@ -871,13 +1574,22 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
             <span className="hidden md:inline">Thư viện biểu mẫu</span>
             <span className="md:hidden">Biểu mẫu</span>
           </button>
+          )}
 
           {/* Reset Template button */}
+          {!isWorkspaceReadOnly && (
           <button
             onClick={() => {
-              if (window.confirm(`Bạn có chắc muốn đặt lại tài liệu về khung sườn chuẩn "${activeTemplate.name}"?`)) {
-                applyTemplate(activeTemplate, "skeleton");
-              }
+              void (async () => {
+                if (
+                  await systemConfirm(
+                    `Bạn có chắc muốn đặt lại tài liệu về khung sườn chuẩn "${activeTemplate.name}"?`,
+                    { title: "Đặt lại tài liệu", confirmLabel: "Đặt lại", tone: "warning" }
+                  )
+                ) {
+                  applyTemplate(activeTemplate, "skeleton");
+                }
+              })();
             }}
             title="Đặt lại nội dung về khung sườn chuẩn của biểu mẫu hiện tại"
             className="flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-800 px-2 sm:px-2.5 h-8 text-xs font-medium transition shadow-2xs whitespace-nowrap shrink-0"
@@ -885,8 +1597,10 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
             <RotateCcw size={13} className="text-slate-500 shrink-0" />
             <span className="hidden xl:inline">Đặt lại mẫu</span>
           </button>
+          )}
 
           {/* Save Draft */}
+          {!isWorkspaceReadOnly && (
           <button
             onClick={() => handleSave(true)}
             disabled={isSaving}
@@ -896,8 +1610,10 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
             {isSaving ? <Loader2 size={13} className="animate-spin shrink-0" /> : <Save size={13} className="shrink-0" />}
             <span>{isSaving ? "Đang lưu..." : "Lưu"}</span>
           </button>
+          )}
 
           {/* Submit Deliverable */}
+          {!isWorkspaceReadOnly && (
           <button
             onClick={() => setIsSubmitModalOpen(true)}
             title="Nộp bài chính thức vào Hồ sơ bàn giao để AI & Giảng viên chấm điểm"
@@ -906,6 +1622,7 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
             <Send size={13} className="shrink-0" />
             <span>Nộp bài</span>
           </button>
+          )}
 
           {/* Print / PDF */}
           <button
@@ -1027,15 +1744,6 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
             <Strikethrough size={14} />
           </button>
           <button
-            onClick={() => editor?.chain().focus().toggleHighlight().run()}
-            className={`p-1 rounded-md transition ${
-              editor?.isActive("highlight") ? "bg-amber-100 text-amber-800 shadow-2xs" : "text-slate-600 hover:bg-white/50"
-            }`}
-            title="Highlight vàng"
-          >
-            <Highlighter size={14} />
-          </button>
-          <button
             onClick={() => editor?.chain().focus().toggleCode().run()}
             className={`p-1 rounded-md transition ${
               editor?.isActive("code") ? "bg-white text-[#0052cc] shadow-2xs" : "text-slate-600 hover:bg-white/50"
@@ -1043,6 +1751,168 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
             title="Mã nguồn inline"
           >
             <Code size={14} />
+          </button>
+        </div>
+
+        {/* Group 3a: Text color + background highlight */}
+        <div className="flex items-center gap-1 bg-slate-100/80 p-0.5 rounded-lg border border-slate-200/60 shrink-0">
+          <div className="flex h-7 items-center gap-1 rounded-md bg-white px-1.5 shadow-2xs" title="Màu chữ">
+            <Baseline size={13} className="text-slate-600 shrink-0" />
+            <select
+              className="h-6 max-w-[5.5rem] border-0 bg-transparent text-[11px] font-semibold text-slate-700 outline-none"
+              value={editor?.getAttributes("textStyle").color || ""}
+              onChange={(e) => {
+                const value = e.target.value;
+                if (!value) editor?.chain().focus().unsetColor().run();
+                else editor?.chain().focus().setColor(value).run();
+              }}
+            >
+              {DOC_TEXT_COLORS.map((c) => (
+                <option key={c.label} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+            <input
+              type="color"
+              title="Màu chữ tùy ý"
+              className="h-5 w-5 cursor-pointer rounded border border-slate-200 bg-white p-0"
+              value={editor?.getAttributes("textStyle").color || "#172b4d"}
+              onChange={(e) => editor?.chain().focus().setColor(e.target.value).run()}
+            />
+          </div>
+
+          <div className="flex h-7 items-center gap-1 rounded-md bg-white px-1.5 shadow-2xs" title="Màu nền">
+            <PaintBucket size={13} className="text-slate-600 shrink-0" />
+            <select
+              className="h-6 max-w-[5.8rem] border-0 bg-transparent text-[11px] font-semibold text-slate-700 outline-none"
+              value={editor?.getAttributes("highlight").color || ""}
+              onChange={(e) => {
+                const value = e.target.value;
+                if (!value) editor?.chain().focus().unsetHighlight().run();
+                else editor?.chain().focus().setHighlight({ color: value }).run();
+              }}
+            >
+              {DOC_BG_COLORS.map((c) => (
+                <option key={c.label} value={c.value}>
+                  {c.label}
+                </option>
+              ))}
+            </select>
+            <input
+              type="color"
+              title="Màu nền tùy ý"
+              className="h-5 w-5 cursor-pointer rounded border border-slate-200 bg-white p-0"
+              value={editor?.getAttributes("highlight").color || "#fff3b0"}
+              onChange={(e) =>
+                editor?.chain().focus().setHighlight({ color: e.target.value }).run()
+              }
+            />
+          </div>
+
+          <button
+            type="button"
+            onClick={() => editor?.chain().focus().unsetColor().unsetHighlight().run()}
+            className="p-1 rounded-md text-slate-600 hover:bg-white/50 transition"
+            title="Xóa màu chữ & màu nền"
+          >
+            <Highlighter size={14} />
+          </button>
+        </div>
+
+        {/* Group 3b: Font family + size */}
+        <div className="flex items-center gap-1 bg-slate-100/80 p-0.5 rounded-lg border border-slate-200/60 shrink-0">
+          <select
+            title="Phông chữ"
+            className="h-7 max-w-[9.5rem] rounded-md border-0 bg-white px-1.5 text-[11px] font-semibold text-slate-700 outline-none shadow-2xs"
+            value={editor?.getAttributes("textStyle").fontFamily || ""}
+            onChange={(e) => {
+              const value = e.target.value;
+              if (!value) editor?.chain().focus().unsetFontFamily().run();
+              else editor?.chain().focus().setFontFamily(value).run();
+            }}
+          >
+            <option value="">Font mặc định</option>
+            <option value="Arial, Helvetica, sans-serif">Arial</option>
+            <option value="Times New Roman, Times, serif">Times New Roman</option>
+            <option value="Georgia, serif">Georgia</option>
+            <option value="Verdana, Geneva, sans-serif">Verdana</option>
+            <option value="Tahoma, Geneva, sans-serif">Tahoma</option>
+            <option value="Courier New, Courier, monospace">Courier New</option>
+            <option value="Be Vietnam Pro, sans-serif">Be Vietnam Pro</option>
+          </select>
+          <select
+            title="Cỡ chữ"
+            className="h-7 w-[4.6rem] rounded-md border-0 bg-white px-1.5 text-[11px] font-semibold text-slate-700 outline-none shadow-2xs"
+            value={editor?.getAttributes("textStyle").fontSize || ""}
+            onChange={(e) => {
+              const value = e.target.value;
+              if (!value) editor?.chain().focus().unsetFontSize().run();
+              else editor?.chain().focus().setFontSize(value).run();
+            }}
+          >
+            <option value="">Cỡ</option>
+            <option value="12px">12</option>
+            <option value="13px">13</option>
+            <option value="14px">14</option>
+            <option value="16px">16</option>
+            <option value="18px">18</option>
+            <option value="20px">20</option>
+            <option value="24px">24</option>
+            <option value="28px">28</option>
+            <option value="32px">32</option>
+          </select>
+        </div>
+
+        {/* Group 3c: Alignment */}
+        <div className="flex items-center gap-0.5 bg-slate-100/80 p-0.5 rounded-lg border border-slate-200/60 shrink-0">
+          <button
+            type="button"
+            onClick={() => editor?.chain().focus().setTextAlign("left").run()}
+            className={`p-1 rounded-md transition ${
+              editor?.isActive({ textAlign: "left" })
+                ? "bg-white text-[#0052cc] shadow-2xs"
+                : "text-slate-600 hover:bg-white/50"
+            }`}
+            title="Căn trái"
+          >
+            <AlignLeft size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={() => editor?.chain().focus().setTextAlign("center").run()}
+            className={`p-1 rounded-md transition ${
+              editor?.isActive({ textAlign: "center" })
+                ? "bg-white text-[#0052cc] shadow-2xs"
+                : "text-slate-600 hover:bg-white/50"
+            }`}
+            title="Căn giữa"
+          >
+            <AlignCenter size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={() => editor?.chain().focus().setTextAlign("right").run()}
+            className={`p-1 rounded-md transition ${
+              editor?.isActive({ textAlign: "right" })
+                ? "bg-white text-[#0052cc] shadow-2xs"
+                : "text-slate-600 hover:bg-white/50"
+            }`}
+            title="Căn phải"
+          >
+            <AlignRight size={14} />
+          </button>
+          <button
+            type="button"
+            onClick={() => editor?.chain().focus().setTextAlign("justify").run()}
+            className={`p-1 rounded-md transition ${
+              editor?.isActive({ textAlign: "justify" })
+                ? "bg-white text-[#0052cc] shadow-2xs"
+                : "text-slate-600 hover:bg-white/50"
+            }`}
+            title="Căn đều hai lề"
+          >
+            <AlignJustify size={14} />
           </button>
         </div>
 
@@ -1084,6 +1954,25 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
           >
             <Quote size={14} />
           </button>
+          <button
+            type="button"
+            onClick={() => imageInputRef.current?.click()}
+            className="p-1 rounded-md text-slate-600 hover:bg-white/50 transition"
+            title="Chèn ảnh từ máy"
+          >
+            <ImagePlus size={14} />
+          </button>
+          <input
+            ref={imageInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) void insertImageFromFile(file);
+              e.target.value = "";
+            }}
+          />
         </div>
 
         {/* Group 5: Table & Reset */}
@@ -1098,7 +1987,7 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
                   const next = !open;
                   if (next && tableButtonRef.current) {
                     const rect = tableButtonRef.current.getBoundingClientRect();
-                    const menuWidth = 208;
+                    const menuWidth = 224;
                     setTableMenuPos({
                       top: rect.bottom + 4,
                       left: Math.min(Math.max(8, rect.left), window.innerWidth - menuWidth - 8),
@@ -1127,7 +2016,7 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
                 <div
                   ref={tableMenuRef}
                   role="menu"
-                  className="fixed w-52 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl z-[200] animate-fade-in text-xs space-y-0.5"
+                  className="fixed w-56 rounded-xl border border-slate-200 bg-white p-1.5 shadow-xl z-[200] animate-fade-in text-xs space-y-0.5"
                   style={{ top: tableMenuPos.top, left: tableMenuPos.left }}
                 >
                   <button
@@ -1141,6 +2030,20 @@ export function TipTapEditor({ navigate }: TipTapEditorProps) {
                   >
                     <Plus size={13} className="text-[#0052cc]" />
                     <span>Chèn bảng 3x3</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      exitTable(editor);
+                      setTableMenuOpen(false);
+                    }}
+                    disabled={!editor?.isActive("table")}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-[#0052cc] hover:bg-blue-50 font-semibold disabled:opacity-40 disabled:pointer-events-none"
+                    title="Ctrl+Enter"
+                  >
+                    <CornerDownLeft size={13} />
+                    <span>Thoát bảng · soạn tiếp</span>
                   </button>
                   <div className="h-px bg-slate-100 my-1" />
                   <button

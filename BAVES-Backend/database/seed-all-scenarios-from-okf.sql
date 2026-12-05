@@ -1714,14 +1714,14 @@ END;
 IF NOT EXISTS (SELECT 1 FROM [scenario].[ScenarioEvents] WHERE [ScenarioVersionId] = @ScenarioVersionId_OMNI_001_V1 AND [Title] = N'Sự cố nghẽn mạng và trễ đồng bộ tồn kho POS (Event E1)')
 BEGIN
     INSERT INTO [scenario].[ScenarioEvents] ([ScenarioVersionId], [Title], [Description], [TriggerType], [TriggerConditionJson], [EventContent], [DisplayOrder], [IsActive])
-    VALUES (@ScenarioVersionId_OMNI_001_V1, N'Sự cố nghẽn mạng và trễ đồng bộ tồn kho POS (Event E1)', N'Một số chi nhánh khu vực Miền Trung gặp sự cố đường truyền mạng, khiến tiến trình đồng bộ dữ liệu POS bị trễ từ 15 phút lên 45 phút.', N'Manual', NULL, N'Đường truyền mạng nội bộ tại 6 chi nhánh khu vực miền Trung gặp sự cố cáp quang khiến dữ liệu bán lẻ tại quầy không thể đồng bộ định kỳ 15 phút như thường lệ.
+    VALUES (@ScenarioVersionId_OMNI_001_V1, N'Sự cố nghẽn mạng và trễ đồng bộ tồn kho POS (Event E1)', N'Một số chi nhánh khu vực Miền Trung gặp sự cố đường truyền mạng, khiến tiến trình đồng bộ dữ liệu POS bị trễ từ 15 phút lên 45 phút.', N'AfterSprintEnds', N'{"afterSprintNo":2}', N'Đường truyền mạng nội bộ tại 6 chi nhánh khu vực miền Trung gặp sự cố cáp quang khiến dữ liệu bán lẻ tại quầy không thể đồng bộ định kỳ 15 phút như thường lệ.
 
 Độ trễ đồng bộ kéo dài hơn 45 phút làm số lượng đơn hàng online bị hủy vì "hết hàng ảo" tăng vọt 300% trong buổi sáng. Đội ngũ IT Lead và Quản lý vận hành đang phải phối hợp xử lý thủ công.', 1, 1);
 END;
 IF NOT EXISTS (SELECT 1 FROM [scenario].[ScenarioEvents] WHERE [ScenarioVersionId] = @ScenarioVersionId_OMNI_001_V1 AND [Title] = N'Sự kiện Flash Sale cao điểm Ngày Đôi (Event E2)')
 BEGIN
     INSERT INTO [scenario].[ScenarioEvents] ([ScenarioVersionId], [Title], [Description], [TriggerType], [TriggerConditionJson], [EventContent], [DisplayOrder], [IsActive])
-    VALUES (@ScenarioVersionId_OMNI_001_V1, N'Sự kiện Flash Sale cao điểm Ngày Đôi (Event E2)', N'Lượng truy cập và đặt hàng online tăng gấp 4 lần so với ngày thường trong khung giờ vàng 12h-14h.', N'Manual', NULL, N'Chương trình khuyến mãi ngày hội mua sắm trực tuyến đẩy lưu lượng truy cập giỏ hàng tăng vọt gấp 4 lần.
+    VALUES (@ScenarioVersionId_OMNI_001_V1, N'Sự kiện Flash Sale cao điểm Ngày Đôi (Event E2)', N'Lượng truy cập và đặt hàng online tăng gấp 4 lần so với ngày thường trong khung giờ vàng 12h-14h.', N'AfterSprintEnds', N'{"afterSprintNo":3}', N'Chương trình khuyến mãi ngày hội mua sắm trực tuyến đẩy lưu lượng truy cập giỏ hàng tăng vọt gấp 4 lần.
 
 Số lượng đơn đặt hàng đồng thời vượt quá ngưỡng 300 đơn/phút khiến máy chủ ERP liên tục cảnh báo nghẽn hàng đợi (queue saturation). Đội Sales đang hối thúc đẩy nhanh tiến độ đóng gói, trong khi Kho cảnh báo nguy cơ giao nhầm và lệch tồn kho trầm trọng.', 2, 1);
 END;

@@ -10,7 +10,6 @@ import { Button } from "../../../components/ui/Button";
 import { Badge } from "../../../components/ui/Badge";
 import { cohortService } from "../../../services/cohortService";
 import type {
-  ReviewItem,
   ScenarioVersion,
   CohortItem,
   AssignmentItem,
@@ -18,36 +17,20 @@ import type {
 
 interface OverviewTabProps {
   scenarios: ScenarioVersion[];
-  reviewItems: ReviewItem[];
   cohorts?: CohortItem[];
   assignments?: AssignmentItem[];
   onSelectTab: (tabId: string) => void;
-  onQuickReview: (item: ReviewItem) => void;
-}
-
-function initials(name: string) {
-  return name
-    .split(" ")
-    .filter(Boolean)
-    .slice(-2)
-    .map((p) => p[0]?.toUpperCase() ?? "")
-    .join("")
-    .slice(0, 2);
 }
 
 export function OverviewTab({
   scenarios,
-  reviewItems,
   cohorts = [],
   assignments = [],
   onSelectTab,
-  onQuickReview,
 }: OverviewTabProps) {
   const [cohortAvgScore, setCohortAvgScore] = useState<number | null>(null);
   const [cohortSubmissionRate, setCohortSubmissionRate] = useState<number | null>(null);
 
-  const pendingReviews = reviewItems.filter((i) => i.status === "pending");
-  const calibratedCount = reviewItems.filter((i) => i.status === "calibrated").length;
   const totalStudents = cohorts.reduce((acc, c) => acc + (c.studentsCount || 0), 0);
   const activeCohorts = cohorts.filter((c) => c.status === "active");
   const pendingJoins = cohorts.reduce((acc, c) => acc + (c.pendingRequestCount || 0), 0);
@@ -95,9 +78,6 @@ export function OverviewTab({
   }, [activeCohorts[0]?.id]);
 
   const attentionItems = [
-    pendingReviews.length > 0
-      ? { label: `${pendingReviews.length} bài chờ chấm`, action: () => onSelectTab("review"), tone: "amber" }
-      : null,
     pendingJoins > 0
       ? { label: `${pendingJoins} xin vào lớp`, action: () => onSelectTab("cohorts"), tone: "sky" }
       : null,
@@ -123,17 +103,6 @@ export function OverviewTab({
       accent: "bg-sky-500",
       go: "cohorts" as const,
       delay: "reveal-delay-1",
-    },
-    {
-      label: "Chờ chấm",
-      value: pendingReviews.length,
-      meta: calibratedCount > 0 ? `${calibratedCount} đã chốt` : "Hàng đợi trống",
-      icon: ClipboardCheck,
-      iconTone: "bg-amber-100 text-amber-900",
-      cardTone: "border-amber-200/80 bg-gradient-to-br from-amber-50/90 via-white to-white",
-      accent: "bg-amber-500",
-      go: "review" as const,
-      delay: "reveal-delay-2",
     },
     {
       label: "Kịch bản",
@@ -194,24 +163,16 @@ export function OverviewTab({
               </h2>
               <p className="mt-2 max-w-xl text-sm leading-relaxed text-white/70">
                 {attentionItems.length > 0
-                  ? "Ưu tiên chấm bài, duyệt lớp và hoàn thiện kịch bản trước khi giao thêm."
-                  : "Không có hàng đợi tồn. Có thể tạo kịch bản mới hoặc giao bài cho lớp."}
+                  ? "Ưu tiên duyệt lớp và hoàn thiện kịch bản trước khi giao thêm."
+                  : "Không có việc tồn. Có thể tạo kịch bản mới hoặc giao bài cho lớp."}
               </p>
 
               <div className="mt-5 flex flex-wrap gap-2">
                 <Button
-                  onClick={() => onSelectTab(pendingReviews.length ? "review" : "cohorts")}
+                  onClick={() => onSelectTab("cohorts")}
                   className="h-9 gap-1.5 bg-brass px-3 text-xs font-bold text-navy shadow-sm transition hover:bg-brass-light hover:shadow-md"
                 >
-                  {pendingReviews.length > 0 ? (
-                    <>
-                      <ClipboardCheck size={14} /> Chấm bài ({pendingReviews.length})
-                    </>
-                  ) : (
-                    <>
-                      <Users size={14} /> Quản lý lớp
-                    </>
-                  )}
+                  <Users size={14} /> Quản lý lớp
                 </Button>
                 <Button
                   variant="secondary"
@@ -258,7 +219,7 @@ export function OverviewTab({
         </div>
       </section>
 
-      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <section className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {kpis.map(({ label, value, meta, icon: Icon, iconTone, cardTone, accent, go, delay }) => (
           <button
             key={label}
@@ -285,67 +246,7 @@ export function OverviewTab({
         ))}
       </section>
 
-      <section className="reveal-up reveal-delay-2 grid gap-4 xl:grid-cols-2">
-        <Card className="overflow-hidden border-amber-200/70 p-0 shadow-[0_8px_24px_rgba(146,64,14,0.06)]">
-          <div className="flex items-center justify-between gap-3 border-b border-amber-100 bg-gradient-to-r from-amber-50 to-white px-5 py-3.5">
-            <div className="flex items-center gap-2.5">
-              <span className="grid h-8 w-8 place-items-center rounded-lg bg-amber-100 text-amber-800">
-                <ClipboardCheck size={15} />
-              </span>
-              <div>
-                <h3 className="text-sm font-bold text-navy">Hàng đợi chấm</h3>
-                <p className="text-[11px] text-amber-900/70">{pendingReviews.length} bài chờ duyệt</p>
-              </div>
-            </div>
-            <Button
-              variant="secondary"
-              onClick={() => onSelectTab("review")}
-              className="h-8 gap-1 border-amber-200 bg-white px-2.5 text-[11px] font-bold text-amber-900 hover:bg-amber-50"
-            >
-              Mở <ArrowRight size={12} />
-            </Button>
-          </div>
-
-          <div className="divide-y divide-amber-100/80">
-            {pendingReviews.length > 0 ? (
-              pendingReviews.slice(0, 5).map((item) => (
-                <div key={item.id} className="instructor-queue-row flex items-center gap-3 px-5 py-3.5">
-                  <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-amber-100 text-[11px] font-bold text-amber-900">
-                    {initials(item.learner)}
-                  </span>
-                  <div className="min-w-0 flex-1">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <strong className="truncate text-xs font-bold text-navy">{item.learner}</strong>
-                      <Badge tone={item.tone === "red" ? "red" : "amber"}>
-                        {item.tone === "red" ? "Ưu tiên" : "Chờ"}
-                      </Badge>
-                    </div>
-                    <p className="mt-0.5 truncate text-[11px] text-slate">{item.scenarioTitle}</p>
-                    <p className="mt-0.5 font-mono text-[10px] text-slate/80">
-                      AI {item.aiScore}/100 · hạn {item.due}
-                    </p>
-                  </div>
-                  <Button
-                    size="sm"
-                    onClick={() => {
-                      onQuickReview(item);
-                      onSelectTab("review");
-                    }}
-                    className="h-8 shrink-0 bg-amber-700 px-3 text-[11px] font-bold text-white hover:bg-amber-800"
-                  >
-                    Chấm
-                  </Button>
-                </div>
-              ))
-            ) : (
-              <div className="px-5 py-10 text-center">
-                <p className="text-xs font-semibold text-navy">Không còn bài chờ</p>
-                <p className="mt-1 text-[11px] text-slate">Hàng đợi chấm đang trống.</p>
-              </div>
-            )}
-          </div>
-        </Card>
-
+      <section className="reveal-up reveal-delay-2">
         <Card className="overflow-hidden border-sky-200/70 p-0 shadow-[0_8px_24px_rgba(3,105,161,0.06)]">
           <div className="flex items-center justify-between gap-3 border-b border-sky-100 bg-gradient-to-r from-sky-50 to-white px-5 py-3.5">
             <div className="flex items-center gap-2.5">

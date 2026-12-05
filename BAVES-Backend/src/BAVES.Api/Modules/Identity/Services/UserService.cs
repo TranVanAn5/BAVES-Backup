@@ -6,12 +6,18 @@ using BAVES.Api.Modules.Identity.Models.Requests;
 using BAVES.Api.Modules.Identity.Repositories.Interfaces;
 using BAVES.Api.Modules.Identity.Services.Interfaces;
 using BAVES.Api.Shared.Exceptions;
+using BAVES.Api.Shared.Pagination;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
 namespace BAVES.Api.Modules.Identity.Services;
 
-public sealed class UserService(UserManager<ApplicationUser> users, IAuthRepository repository) : IUserService
+public sealed class UserService(
+    UserManager<ApplicationUser> users,
+    IAuthRepository repository,
+    IWebHostEnvironment environment) : IUserService
 {
     public async Task<UserProfileDto> GetMeAsync(int userId, CancellationToken cancellationToken)
     {
@@ -33,6 +39,7 @@ public sealed class UserService(UserManager<ApplicationUser> users, IAuthReposit
 
         user.FullName = request.FullName.Trim();
         user.AvatarUrl = string.IsNullOrWhiteSpace(request.AvatarUrl) ? null : request.AvatarUrl.Trim();
+        user.PhoneNumber = string.IsNullOrWhiteSpace(request.PhoneNumber) ? null : request.PhoneNumber.Trim();
         user.UpdatedAt = DateTimeOffset.UtcNow;
 
         var result = await users.UpdateAsync(user);
@@ -44,6 +51,87 @@ public sealed class UserService(UserManager<ApplicationUser> users, IAuthReposit
             });
         }
 
+        return ToProfile(user, await repository.GetActiveRolesAsync(user.Id, cancellationToken));
+    }
+
+    public async Task<UserProfileDto> UploadMyAvatarAsync(
+        int userId,
+        IFormFile file,
+        CancellationToken cancellationToken = default)
+    {
+        var user = await users.FindByIdAsync(userId.ToString(CultureInfo.InvariantCulture));
+        if (user is null || user.Status != UserStatus.Active)
+        {
+            throw new UnauthorizedAccessException("Account is unavailable.");
+        }
+
+        if (file is null || file.Length <= 0)
+        {
+            throw new RequestValidationException(new Dictionary<string, string[]>
+            {
+                ["Avatar"] = ["Chọn một ảnh đại diện."]
+            });
+        }
+
+        const long maxBytes = 2_500_000;
+        if (file.Length > maxBytes)
+        {
+            throw new RequestValidationException(new Dictionary<string, string[]>
+            {
+                ["Avatar"] = ["Ảnh quá lớn. Dung lượng tối đa là 2.5MB."]
+            });
+        }
+
+        var extension = (file.ContentType ?? string.Empty).Trim().ToLowerInvariant() switch
+        {
+            "image/png" => ".png",
+            "image/webp" => ".webp",
+            "image/gif" => ".gif",
+            "image/jpeg" or "image/jpg" => ".jpg",
+            _ => null
+        };
+        if (extension is null)
+        {
+            throw new RequestValidationException(new Dictionary<string, string[]>
+            {
+                ["Avatar"] = ["Chỉ hỗ trợ ảnh PNG, JPG, WEBP hoặc GIF."]
+            });
+        }
+
+        var webRoot = string.IsNullOrWhiteSpace(environment.WebRootPath)
+            ? Path.Combine(environment.ContentRootPath, "wwwroot")
+            : environment.WebRootPath;
+        var userFolder = user.Id.ToString(CultureInfo.InvariantCulture);
+        var absoluteDir = Path.Combine(webRoot, "uploads", "avatars", userFolder);
+        Directory.CreateDirectory(absoluteDir);
+
+        var storedName = $"{Guid.NewGuid():N}{extension}";
+        var absolutePath = Path.Combine(absoluteDir, storedName);
+        await using (var stream = new FileStream(
+                         absolutePath,
+                         FileMode.CreateNew,
+                         FileAccess.Write,
+                         FileShare.None,
+                         64 * 1024,
+                         FileOptions.Asynchronous | FileOptions.SequentialScan))
+        {
+            await file.CopyToAsync(stream, cancellationToken);
+        }
+
+        var previous = user.AvatarUrl;
+        user.AvatarUrl = $"/uploads/avatars/{userFolder}/{storedName}";
+        user.UpdatedAt = DateTimeOffset.UtcNow;
+        var result = await users.UpdateAsync(user);
+        if (!result.Succeeded)
+        {
+            TryDeleteFile(absolutePath);
+            throw new RequestValidationException(new Dictionary<string, string[]>
+            {
+                ["Avatar"] = result.Errors.Select(e => e.Description).ToArray()
+            });
+        }
+
+        TryDeletePreviousAvatar(webRoot, user.Id, previous, user.AvatarUrl);
         return ToProfile(user, await repository.GetActiveRolesAsync(user.Id, cancellationToken));
     }
 
@@ -75,6 +163,17 @@ public sealed class UserService(UserManager<ApplicationUser> users, IAuthReposit
         CancellationToken cancellationToken = default)
     {
         return await repository.GetUsersAsync(search, role, status, cancellationToken);
+    }
+
+    public Task<PagedResult<UserProfileDto>> GetUsersPagedAsync(
+        string? search,
+        string? role,
+        UserStatus? status,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken = default)
+    {
+        return repository.GetUsersPagedAsync(search, role, status, page, pageSize, cancellationToken);
     }
 
     public async Task<UserProfileDto?> GetUserByIdAsync(
@@ -360,5 +459,44 @@ public sealed class UserService(UserManager<ApplicationUser> users, IAuthReposit
     }
 
     internal static UserProfileDto ToProfile(ApplicationUser user, IReadOnlyList<string> roles) =>
-        new(user.Id, user.Email, user.FullName, user.AvatarUrl, user.Status.ToString(), roles, user.CreatedAt);
+        new(user.Id, user.Email, user.FullName, user.AvatarUrl, user.Status.ToString(), roles, user.CreatedAt, user.PhoneNumber);
+
+    private static void TryDeletePreviousAvatar(string webRoot, int userId, string? previousUrl, string? currentUrl)
+    {
+        if (string.IsNullOrWhiteSpace(previousUrl) || string.Equals(previousUrl, currentUrl, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var prefix = $"/uploads/avatars/{userId.ToString(CultureInfo.InvariantCulture)}/";
+        if (!previousUrl.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var fileName = Path.GetFileName(previousUrl);
+        if (string.IsNullOrWhiteSpace(fileName) || fileName.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
+        {
+            return;
+        }
+
+        TryDeleteFile(Path.Combine(webRoot, "uploads", "avatars", userId.ToString(CultureInfo.InvariantCulture), fileName));
+    }
+
+    private static void TryDeleteFile(string absolutePath)
+    {
+        try
+        {
+            if (File.Exists(absolutePath))
+            {
+                File.Delete(absolutePath);
+            }
+        }
+        catch (IOException)
+        {
+        }
+        catch (UnauthorizedAccessException)
+        {
+        }
+    }
 }

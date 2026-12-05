@@ -307,99 +307,22 @@ public class SimulationMultiAgentWorkflowTests
     #region F-SIM-03: Tác động Sự kiện Đột xuất & Trích dẫn Dẫn chứng
 
     [Fact]
-    public async Task TC_SIM_07_TriggerSessionEventAsync_ActiveSession_RecordsSessionEventSnapshot()
+    public async Task TC_SIM_07_TriggerSessionEventAsync_ActiveSession_RejectsManualTrigger()
     {
-        // Arrange
-        const int sessionId = 1;
-        const int scenarioEventId = 20;
+        // Manual trigger đã tắt — event chỉ theo cấu hình sprint (AfterSprintEnds).
+        var act = () => _sutSimulation.TriggerSessionEventAsync(sessionId: 1, scenarioEventId: 20);
 
-        var session = new SimulationSession
-        {
-            Id = sessionId,
-            ScenarioVersionId = 5,
-            Status = SessionStatus.Active
-        };
-
-        var scenarioEvent = new ScenarioEventInfoDto(
-            Id: scenarioEventId,
-            ScenarioVersionId: 5,
-            Title: "POS Connection Failure",
-            Description: "Simulate network partition between stores and head office",
-            TriggerType: ScenarioEventTriggerType.Manual,
-            EventContent: "{\"affectedChannels\": [\"POS\", \"InStore\"]}",
-            DisplayOrder: 1,
-            IsActive: true
-        );
-
-        _simRepoMock.Setup(r => r.GetSessionByIdAsync(sessionId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(session);
-        _scenarioCatalogMock.Setup(s => s.GetEventByIdAsync(scenarioEventId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(scenarioEvent);
-
-        _simRepoMock.Setup(r => r.ExecuteInSerializableTransactionAsync(
-            It.IsAny<Func<Task<TriggerSessionEventResultDto>>>(),
-            It.IsAny<CancellationToken>()))
-            .Returns<Func<Task<TriggerSessionEventResultDto>>, CancellationToken>((action, ct) => action());
-
-        _simRepoMock.Setup(r => r.GetSessionEventByScenarioEventIdAsync(sessionId, scenarioEventId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync((SessionEvent?)null);
-        _simRepoMock.Setup(r => r.GetNextEventSequenceNoAsync(sessionId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(1);
-
-        // Act
-        var result = await _sutSimulation.TriggerSessionEventAsync(sessionId, scenarioEventId);
-
-        // Assert
-        result.Should().NotBeNull();
-        result.AlreadyTriggered.Should().BeFalse();
-        result.Event.ScenarioEventId.Should().Be(scenarioEventId);
-        result.Event.EventContentSnapshot.Should().Be(scenarioEvent.EventContent);
-
-        _simRepoMock.Verify(r => r.AddSessionEvent(It.Is<SessionEvent>(e =>
-            e.SessionId == sessionId &&
-            e.ScenarioEventId == scenarioEventId &&
-            e.TriggerSource == EventTriggerSource.Instructor &&
-            e.EventContentSnapshot == scenarioEvent.EventContent
-        )), Times.Once);
+        await act.Should().ThrowAsync<ConflictException>()
+            .WithMessage("*Manual event triggering is disabled*");
     }
 
     [Fact]
-    public async Task TC_SIM_08_TriggerSessionEventAsync_DuplicateTrigger_IsIdempotentAndReturnsAlreadyTriggered()
+    public async Task TC_SIM_08_TriggerSessionEventAsync_DuplicateTrigger_StillRejectsManualTrigger()
     {
-        // Arrange
-        const int sessionId = 1;
-        const int scenarioEventId = 20;
+        var act = () => _sutSimulation.TriggerSessionEventAsync(sessionId: 1, scenarioEventId: 20);
 
-        var session = new SimulationSession { Id = sessionId, ScenarioVersionId = 5, Status = SessionStatus.Active };
-        var scenarioEvent = new ScenarioEventInfoDto(scenarioEventId, 5, "POS Outage", "Desc", ScenarioEventTriggerType.Manual, "{}", 1, true);
-
-        var existingSessionEvent = new SessionEvent
-        {
-            Id = 10,
-            SessionId = sessionId,
-            ScenarioEventId = scenarioEventId,
-            TriggerSource = EventTriggerSource.Instructor,
-            TriggeredAt = DateTimeOffset.UtcNow.AddMinutes(-5),
-            SequenceNo = 1,
-            EventContentSnapshot = "{}"
-        };
-
-        _simRepoMock.Setup(r => r.GetSessionByIdAsync(sessionId, It.IsAny<CancellationToken>())).ReturnsAsync(session);
-        _scenarioCatalogMock.Setup(s => s.GetEventByIdAsync(scenarioEventId, It.IsAny<CancellationToken>())).ReturnsAsync(scenarioEvent);
-
-        _simRepoMock.Setup(r => r.ExecuteInSerializableTransactionAsync(
-            It.IsAny<Func<Task<TriggerSessionEventResultDto>>>(), It.IsAny<CancellationToken>()))
-            .Returns<Func<Task<TriggerSessionEventResultDto>>, CancellationToken>((action, ct) => action());
-
-        _simRepoMock.Setup(r => r.GetSessionEventByScenarioEventIdAsync(sessionId, scenarioEventId, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(existingSessionEvent);
-
-        // Act
-        var result = await _sutSimulation.TriggerSessionEventAsync(sessionId, scenarioEventId);
-
-        // Assert
-        result.Should().NotBeNull();
-        result.AlreadyTriggered.Should().BeTrue();
+        await act.Should().ThrowAsync<ConflictException>()
+            .WithMessage("*Manual event triggering is disabled*");
         _simRepoMock.Verify(r => r.AddSessionEvent(It.IsAny<SessionEvent>()), Times.Never);
     }
 
@@ -493,14 +416,10 @@ public class SimulationMultiAgentWorkflowTests
         var msgResult = await _sutSimulation.SendAgentMessageAsync(learnerId, sessionId, agentId, new SendAgentMessageRequest { Content = "How does retry work?" }, new AgentAiConnection("OpenAI", null, null));
         msgResult.StakeholderMessage.Content.Should().Contain("POS disconnects");
 
-        // Step 3: Trigger Event
-        _simRepoMock.Setup(r => r.GetSessionByIdAsync(sessionId, It.IsAny<CancellationToken>())).ReturnsAsync(sessionEntity);
-        _scenarioCatalogMock.Setup(s => s.GetEventByIdAsync(10, It.IsAny<CancellationToken>()))
-            .ReturnsAsync(new ScenarioEventInfoDto(10, scenarioVersionId, "Network Failure", "Desc", ScenarioEventTriggerType.Manual, "{}", 1, true));
-        _simRepoMock.Setup(r => r.ExecuteInSerializableTransactionAsync(It.IsAny<Func<Task<TriggerSessionEventResultDto>>>(), It.IsAny<CancellationToken>()))
-            .Returns<Func<Task<TriggerSessionEventResultDto>>, CancellationToken>((a, ct) => a());
-        var eventResult = await _sutSimulation.TriggerSessionEventAsync(sessionId, 10);
-        eventResult.AlreadyTriggered.Should().BeFalse();
+        // Step 3: Manual event trigger is disabled (events follow sprint config).
+        var triggerAct = () => _sutSimulation.TriggerSessionEventAsync(sessionId, 10);
+        await triggerAct.Should().ThrowAsync<ConflictException>()
+            .WithMessage("*Manual event triggering is disabled*");
 
         // Step 4: Add Evidence Link to Requirement
         _scenarioCatalogMock.Setup(s => s.GetPersonasByIdsAsync(It.IsAny<IReadOnlyCollection<int>>(), It.IsAny<CancellationToken>()))
@@ -647,11 +566,11 @@ public class SimulationMultiAgentWorkflowTests
         await actMsg.Should().ThrowAsync<ConflictException>()
             .WithMessage("*no longer accepts messages*");
 
-        // Act 2: Trigger event on completed session
+        // Act 2: Manual event trigger remains disabled regardless of session status
         var actEvent = () => _sutSimulation.TriggerSessionEventAsync(sessionId, 10);
 
         await actEvent.Should().ThrowAsync<ConflictException>()
-            .WithMessage("*no longer accepts new events*");
+            .WithMessage("*Manual event triggering is disabled*");
     }
 
     #endregion

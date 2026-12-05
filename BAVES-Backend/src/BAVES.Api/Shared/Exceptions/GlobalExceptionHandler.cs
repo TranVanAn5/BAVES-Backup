@@ -4,7 +4,8 @@ using Microsoft.AspNetCore.Mvc;
 namespace BAVES.Api.Shared.Exceptions;
 
 public sealed class GlobalExceptionHandler(
-    ILogger<GlobalExceptionHandler> logger) : IExceptionHandler
+    ILogger<GlobalExceptionHandler> logger,
+    IHostEnvironment environment) : IExceptionHandler
 {
     public async ValueTask<bool> TryHandleAsync(
         HttpContext httpContext,
@@ -14,11 +15,13 @@ public sealed class GlobalExceptionHandler(
         var (statusCode, title) = exception switch
         {
             NotFoundException => (StatusCodes.Status404NotFound, "Resource not found"),
+            KeyNotFoundException => (StatusCodes.Status404NotFound, "Resource not found"),
             ConflictException => (StatusCodes.Status409Conflict, "Resource conflict"),
             UnauthorizedAccessException => (StatusCodes.Status401Unauthorized, "Unauthorized"),
             RequestValidationException => (StatusCodes.Status400BadRequest, "Invalid request"),
             AiRuntimeException aiError => (aiError.StatusCode, "AI Runtime error"),
             ArgumentException => (StatusCodes.Status400BadRequest, "Invalid request"),
+            InvalidOperationException => (StatusCodes.Status400BadRequest, "Invalid operation"),
             _ => (StatusCodes.Status500InternalServerError, "Unexpected server error")
         };
 
@@ -27,13 +30,14 @@ public sealed class GlobalExceptionHandler(
         else
             logger.LogWarning("Request failed with status code {StatusCode}: {Title}", statusCode, title);
 
+        var hideInternal =
+            statusCode == StatusCodes.Status500InternalServerError && !environment.IsDevelopment();
+
         var problemDetails = new ProblemDetails
         {
             Status = statusCode,
             Title = title,
-            Detail = statusCode == StatusCodes.Status500InternalServerError
-                ? "An unexpected error occurred."
-                : exception.Message,
+            Detail = hideInternal ? "An unexpected error occurred." : exception.Message,
             Instance = httpContext.Request.Path
         };
 

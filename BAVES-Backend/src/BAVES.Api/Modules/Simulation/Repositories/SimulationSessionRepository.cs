@@ -28,6 +28,19 @@ public sealed class SimulationSessionRepository(SimulationDbContext db)
                 cancellationToken);
     }
 
+    public async Task<SimulationSession?> GetSessionWithAgentsTrackedAsync(
+        int learnerId,
+        int sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        // Tracked: Complete / Abandon / Reopen cần SaveChanges sinh UPDATE Status.
+        return await db.SimulationSessions
+            .Include(s => s.SessionAgents)
+            .FirstOrDefaultAsync(
+                s => s.Id == sessionId && s.LearnerId == learnerId,
+                cancellationToken);
+    }
+
     public async Task<SimulationSession?> GetSessionByIdAsync(
         int sessionId,
         CancellationToken cancellationToken = default)
@@ -85,6 +98,23 @@ public sealed class SimulationSessionRepository(SimulationDbContext db)
             .MaxAsync(cancellationToken);
 
         return maxAttemptNo + 1 ?? 1; //?? = "nếu bên trái null thì lấy bên phải".
+    }
+
+    public async Task<IReadOnlyList<SimulationSession>> GetOpenSessionsForLearnerAsync(
+        int learnerId,
+        int scenarioVersionId,
+        CancellationToken cancellationToken = default)
+    {
+        // Tracked + Include agents: có thể abandon bản trùng và map DTO.
+        return await db.SimulationSessions
+            .Include(s => s.SessionAgents)
+            .Where(s =>
+                s.LearnerId == learnerId
+                && s.ScenarioVersionId == scenarioVersionId
+                && (s.Status == SessionStatus.Active || s.Status == SessionStatus.Submitted))
+            .OrderByDescending(s => s.StartedAt)
+            .ThenByDescending(s => s.Id)
+            .ToListAsync(cancellationToken);
     }
 
     public async Task<bool> MessageBelongsToSessionAsync(

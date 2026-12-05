@@ -11,6 +11,9 @@ import {
   type ScenarioEventConfig,
   type ScenarioVersion,
   type StakeholderPersona,
+  knowledgeAccessTypeFromApi,
+  pickPreferredVersionsPerScenario,
+  upsertScenarioByCode,
 } from "../../instructor/instructorData";
 
 function authoringStatus(reviewState: string | undefined, hasPublished: boolean): ScenarioVersion["status"] {
@@ -53,11 +56,12 @@ export function AdminAuthoringTab() {
         const loadedKnowledge: AgentKnowledgeItem[] = [];
         const loadedEvents: ScenarioEventConfig[] = [];
 
+        const preferredMine = pickPreferredVersionsPerScenario(mine);
         const defResults = await Promise.allSettled(
-          mine.map((item) => scenarioAuthoringService.getDefinition(item.versionId))
+          preferredMine.map((item) => scenarioAuthoringService.getDefinition(item.versionId))
         );
 
-        const mappedScenarios: ScenarioVersion[] = mine.map((item, idx) => {
+        const mappedScenarios: ScenarioVersion[] = preferredMine.map((item, idx) => {
           const defRes = defResults[idx];
           const def = defRes?.status === "fulfilled" ? defRes.value : null;
           const status = authoringStatus(item.status, item.status === "Published");
@@ -94,14 +98,20 @@ export function AdminAuthoringTab() {
 
           if (def?.knowledgeItems) {
             for (const ks of def.knowledgeItems) {
+              const personaAccess = (ks.accessList || []).map((a) => ({
+                personaCode: a.personaName,
+                accessType: knowledgeAccessTypeFromApi(a.accessType),
+                isHidden: !!a.isHidden,
+              }));
               loadedKnowledge.push({
                 id: `KS-${ks.id}`,
                 scenarioId: item.code,
                 title: ks.title,
                 category: "Quy tắc nghiệp vụ",
                 content: normalizeMultilineText(ks.content),
-                confidentiality: ks.accessList?.some((a) => a.isHidden) ? "Nội bộ" : "Công khai",
-                knownByStakeholders: ks.accessList?.map((a) => a.personaName) || [],
+                confidentiality: personaAccess.some((a) => a.isHidden) ? "Tuyệt mật" : "Nội bộ",
+                knownByStakeholders: personaAccess.map((a) => a.personaCode),
+                personaAccess,
               });
             }
           }
@@ -179,7 +189,7 @@ export function AdminAuthoringTab() {
   };
 
   const handleUpdateScenario = (scenarioId: string, patch: Partial<ScenarioVersion>) => {
-    setScenarios((prev) => prev.map((s) => (s.scenarioId === scenarioId ? { ...s, ...patch } : s)));
+    setScenarios((prev) => upsertScenarioByCode(prev, scenarioId, patch));
   };
 
   const handleReplaceScenarioAssets = (
@@ -282,6 +292,7 @@ export function AdminAuthoringTab() {
         onRemoveScenario={handleRemoveScenario}
         onReplaceScenarioAssets={handleReplaceScenarioAssets}
         onSubmitForReview={handleSubmitForReview}
+        listMode="admin"
       />
     </div>
   );

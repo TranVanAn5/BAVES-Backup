@@ -64,7 +64,8 @@ export interface AvailableCohortDto {
   status: CohortStatus;
   activeMemberCount: number;
   assignmentCount: number;
-  myMemberStatus: CohortMemberStatus | null;
+  /** Membership of current learner; null if never requested. API field: currentMemberStatus */
+  currentMemberStatus: CohortMemberStatus | null;
 }
 
 export interface CohortMemberDto {
@@ -179,7 +180,13 @@ export const cohortService = {
 
   async getAvailableCohorts(search?: string): Promise<AvailableCohortDto[]> {
     const qs = search?.trim() ? `?search=${encodeURIComponent(search.trim())}` : "";
-    return apiClient.get<AvailableCohortDto[]>(`/api/cohorts/available${qs}`);
+    const rows = await apiClient.get<
+      Array<AvailableCohortDto & { myMemberStatus?: CohortMemberStatus | null }>
+    >(`/api/cohorts/available${qs}`);
+    return (rows || []).map((r) => ({
+      ...r,
+      currentMemberStatus: r.currentMemberStatus ?? r.myMemberStatus ?? null,
+    }));
   },
 
   async requestJoinCohort(cohortId: number): Promise<LearnerCohortDto> {

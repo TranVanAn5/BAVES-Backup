@@ -25,8 +25,12 @@ public class ExpertBookingConfiguration : IEntityTypeConfiguration<ExpertBooking
             .HasForeignKey(m => m.BookingId)
             .OnDelete(DeleteBehavior.Cascade);
 
+        builder.Property(x => x.AutoClosed).HasDefaultValue(false);
+        builder.Property(x => x.LearnerCancelUsed).HasDefaultValue(false);
+        builder.Property(x => x.ExpertRescheduleUsed).HasDefaultValue(false);
         builder.HasIndex(x => x.LearnerId);
         builder.HasIndex(x => x.ExpertId);
         builder.HasIndex(x => x.ReviewRequestId);
+        builder.HasIndex(x => x.AvailabilitySlotId);
     }
 }

@@ -40,7 +40,7 @@ const scenarioSteps: Array<{
     stepNum: "2",
     icon: MessageSquareText,
     targetRoute: "simulation",
-    isMatch: (route) => route === "simulation",
+    isMatch: (route) => route === "simulation" || route === "simulation-review",
   },
   {
     id: "docs",
@@ -56,7 +56,7 @@ const scenarioSteps: Array<{
     stepNum: "4",
     icon: FileStack,
     targetRoute: "artifacts",
-    isMatch: (route) => route === "artifacts",
+    isMatch: (route) => route === "artifacts" || route === "session-artifacts-review",
   },
   {
     id: "assessment",
@@ -69,7 +69,14 @@ const scenarioSteps: Array<{
 ];
 
 export function ScenarioWorkflowBar({ currentRoute, navigate }: ScenarioWorkflowBarProps) {
-  const { activeDocTarget, setActiveDocTarget } = useApp();
+  const {
+    activeDocTarget,
+    setActiveDocTarget,
+    workspaceReturnRoute,
+    historyReviewPanel,
+    setHistoryReviewPanel,
+  } = useApp();
+  const reviewingFromHistory = workspaceReturnRoute === "simulation-history";
 
   const handleStepClick = (step: (typeof scenarioSteps)[number]) => {
     if (step.docTemplateId) {
@@ -77,11 +84,29 @@ export function ScenarioWorkflowBar({ currentRoute, navigate }: ScenarioWorkflow
     } else if (step.id === "docs") {
       setActiveDocTarget(null);
     }
+    // Đang xem lại từ lịch sử → đổi tab trong cùng simulation-review (không rời trang).
+    if (reviewingFromHistory) {
+      if (step.id === "simulation") {
+        setHistoryReviewPanel("interview");
+        navigate("simulation-review");
+        return;
+      }
+      if (step.id === "artifacts" || step.id === "docs") {
+        setHistoryReviewPanel("artifacts");
+        navigate("simulation-review");
+        return;
+      }
+      if (step.id === "assessment") {
+        setHistoryReviewPanel("assessment");
+        navigate("simulation-review");
+        return;
+      }
+    }
     navigate(step.targetRoute);
   };
 
   return (
-    <div className="sticky top-14 z-15 border-b border-slate/15 bg-white/95 px-4 sm:px-6 py-1.5 shadow-2xs backdrop-blur-md">
+    <div className="z-15 shrink-0 border-b border-slate/15 bg-white/95 px-4 sm:px-6 py-1.5 shadow-2xs backdrop-blur-md">
       <div className="mx-auto flex max-w-[1560px] items-center justify-between gap-2">
         <div className="hidden sm:flex items-center gap-2 shrink-0">
           <button
@@ -106,7 +131,14 @@ export function ScenarioWorkflowBar({ currentRoute, navigate }: ScenarioWorkflow
         <nav className="flex items-center gap-1 overflow-x-auto no-scrollbar" aria-label="Thao tác kịch bản">
           {scenarioSteps.map((step) => {
             const Icon = step.icon;
-            const isActive = step.isMatch(currentRoute, activeDocTarget);
+            let isActive = step.isMatch(currentRoute, activeDocTarget);
+            if (reviewingFromHistory && currentRoute === "simulation-review") {
+              if (step.id === "simulation") isActive = historyReviewPanel === "interview";
+              if (step.id === "artifacts" || step.id === "docs") {
+                isActive = historyReviewPanel === "artifacts";
+              }
+              if (step.id === "assessment") isActive = historyReviewPanel === "assessment";
+            }
 
             return (
               <button

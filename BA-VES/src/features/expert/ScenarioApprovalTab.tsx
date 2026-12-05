@@ -247,11 +247,19 @@ export function ScenarioApprovalTab() {
               <Loader2 size={14} className="animate-spin" /> Đang tải...
             </p>
           ) : items.length === 0 ? (
-            <p className="px-1 py-6 text-center text-xs leading-5 text-slate">
-              {isPendingMode
-                ? "Chưa có kịch bản chờ duyệt."
-                : "Bạn chưa duyệt hoặc từ chối kịch bản nào."}
-            </p>
+            <div className="px-1 py-6 text-center text-xs leading-5 text-slate space-y-1.5">
+              <p className="font-semibold text-navy">
+                {isPendingMode
+                  ? "Chưa có kịch bản chờ duyệt."
+                  : "Bạn chưa duyệt hoặc từ chối kịch bản nào."}
+              </p>
+              {isPendingMode ? (
+                <p>
+                  Backend đang hoạt động. Hàng đợi chỉ hiện bản Instructor đã gửi duyệt
+                  (trạng thái PendingReview). Mở tab <strong>Đã duyệt bởi tôi</strong> để xem lịch sử.
+                </p>
+              ) : null}
+            </div>
           ) : (
             items.map((item) => {
               const active = selectedId === item.versionId;
@@ -279,6 +287,11 @@ export function ScenarioApprovalTab() {
                     </Badge>
                   </div>
                   <p className="mt-1.5 line-clamp-2 text-xs font-bold text-navy">{item.title}</p>
+                  {(item.industryName || item.applicationName) && (
+                    <p className="mt-1 line-clamp-1 text-[10px] text-slate">
+                      {[item.industryName, item.applicationName].filter(Boolean).join(" · ")}
+                    </p>
+                  )}
                   {!isPendingMode && item.reviewedAt ? (
                     <p className="mt-1 text-[10px] text-slate">
                       {new Date(item.reviewedAt).toLocaleString("vi-VN")}
@@ -345,6 +358,11 @@ export function ScenarioApprovalTab() {
                 )}
               </div>
               <h2 className="mt-1.5 text-base font-bold leading-snug text-navy">{selected.title}</h2>
+              {(selected.industryName || selected.applicationName) && (
+                <p className="mt-1 text-[11px] font-semibold text-slate-700">
+                  {[selected.industryName, selected.applicationName].filter(Boolean).join(" · ")}
+                </p>
+              )}
               <p className="mt-1 text-[11px] text-slate">
                 Tác giả #{selected.createdByUserId}
                 {selected.submittedForReviewAt
@@ -674,7 +692,6 @@ function PersonaList({ items }: { items: AuthoringPersonaDto[] }) {
               <Badge tone="navy">{p.stakeholderRole}</Badge>
             </span>
           }
-          meta={p.department || undefined}
           detail={
             <div className="space-y-2">
               {p.goals ? (
@@ -697,6 +714,12 @@ function PersonaList({ items }: { items: AuthoringPersonaDto[] }) {
   );
 }
 
+function knowledgeAccessLabel(accessType: number | string | undefined): string {
+  if (accessType === 1 || accessType === "Partial") return "Partial";
+  if (accessType === 2 || accessType === "DoesNotKnow") return "DoesNotKnow";
+  return "Knows";
+}
+
 function KnowledgeList({ items }: { items: AuthoringKnowledgeItemDto[] }) {
   if (!items.length) return <EmptyValue />;
   return (
@@ -711,6 +734,16 @@ function KnowledgeList({ items }: { items: AuthoringKnowledgeItemDto[] }) {
               <span className="font-mono text-[10px] font-bold text-brass">{k.code}</span>
               {k.title}
             </span>
+          }
+          meta={
+            (k.accessList || []).length > 0
+              ? (k.accessList || [])
+                  .map(
+                    (a) =>
+                      `${a.personaName}:${knowledgeAccessLabel(a.accessType)}${a.isHidden ? "(ẩn)" : ""}`
+                  )
+                  .join(" · ")
+              : undefined
           }
           detailText={k.content}
         />

@@ -1,6 +1,8 @@
 using BAVES.Api.Modules.Identity.Models.DTOs;
 using BAVES.Api.Modules.Identity.Models.Enums;
 using BAVES.Api.Modules.Identity.Models.Requests;
+using BAVES.Api.Shared.Pagination;
+using Microsoft.AspNetCore.Http;
 
 namespace BAVES.Api.Modules.Identity.Services.Interfaces;
 
@@ -13,6 +15,11 @@ public interface IUserService
         UpdateMyProfileRequest request,
         CancellationToken cancellationToken = default);
 
+    Task<UserProfileDto> UploadMyAvatarAsync(
+        int userId,
+        IFormFile file,
+        CancellationToken cancellationToken = default);
+
     Task ChangeMyPasswordAsync(
         int userId,
         ChangePasswordRequest request,
@@ -22,6 +29,14 @@ public interface IUserService
         string? search,
         string? role,
         UserStatus? status,
+        CancellationToken cancellationToken = default);
+
+    Task<PagedResult<UserProfileDto>> GetUsersPagedAsync(
+        string? search,
+        string? role,
+        UserStatus? status,
+        int page,
+        int pageSize,
         CancellationToken cancellationToken = default);
 
     Task<UserProfileDto?> GetUserByIdAsync(

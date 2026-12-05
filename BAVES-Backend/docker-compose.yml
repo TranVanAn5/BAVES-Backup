@@ -73,7 +73,7 @@ services:
       AiRuntime__InternalToken: "${AI_RUNTIME_TOKEN:-baves-internal-secret-token}"
       Jwt__Issuer: "BA-VES"
       Jwt__Audience: "BA-VES-Desktop"
-      Jwt__Key: "${JWT_SECRET_KEY:-BavesSecretKeySuperSecureLongEnoughForHmacSha256!}"
+      Jwt__SigningKey: "${JWT_SECRET_KEY:-BavesSecretKeySuperSecureLongEnoughForHmacSha256!}"
       PayOS__ClientId: "${PAYOS_CLIENT_ID:-}"
       PayOS__ApiKey: "${PAYOS_API_KEY:-}"
       PayOS__ChecksumKey: "${PAYOS_CHECKSUM_KEY:-}"

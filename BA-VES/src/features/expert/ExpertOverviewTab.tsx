@@ -225,7 +225,7 @@ export function ExpertOverviewTab({
             {[
               { go: "approvals", label: "Duyệt kịch bản", desc: "Duyệt hoặc từ chối đề bài", icon: ShieldCheck },
               { go: "reviews", label: "Chấm hồ sơ", desc: "Chấm điểm bài nộp", icon: FileCheck2 },
-              { go: "bookings", label: "Lịch hẹn", desc: "Nhắn tin với học viên", icon: CalendarCheck2 },
+              { go: "bookings", label: "Lịch hẹn", desc: "Set up lịch trống & nhận lịch", icon: CalendarCheck2 },
               { go: "rubrics", label: "Tiêu chí chấm", desc: "Rubric & task BABOK", icon: Award },
             ].map(({ go, label, desc, icon: Icon }) => (
               <button

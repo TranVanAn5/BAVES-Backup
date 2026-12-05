@@ -7,6 +7,7 @@ using BAVES.Api.Modules.Identity.Models.Entities;
 using BAVES.Api.Modules.Identity.Models.Enums;
 using BAVES.Api.Modules.Identity.Repositories.Interfaces;
 using BAVES.Api.Shared.Exceptions;
+using BAVES.Api.Shared.Pagination;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 
@@ -98,6 +99,46 @@ public sealed class AuthRepository(IdentityDbContext db) : IAuthRepository
         UserStatus? status,
         CancellationToken cancellationToken)
     {
+        var entities = await BuildUsersQuery(search, role, status)
+            .OrderByDescending(u => u.CreatedAt)
+            .ThenBy(u => u.Id)
+            .ToListAsync(cancellationToken);
+
+        return entities.Select(MapUserProfile).ToList();
+    }
+
+    public async Task<PagedResult<UserProfileDto>> GetUsersPagedAsync(
+        string? search,
+        string? role,
+        UserStatus? status,
+        int page,
+        int pageSize,
+        CancellationToken cancellationToken)
+    {
+        var (safePage, safePageSize) = Pagination.Normalize(page, pageSize);
+        var query = BuildUsersQuery(search, role, status);
+        var total = await query.CountAsync(cancellationToken);
+        if (total == 0)
+        {
+            return new PagedResult<UserProfileDto>(Array.Empty<UserProfileDto>(), safePage, safePageSize, 0);
+        }
+
+        var entities = await query
+            .OrderByDescending(u => u.CreatedAt)
+            .ThenBy(u => u.Id)
+            .Skip((safePage - 1) * safePageSize)
+            .Take(safePageSize)
+            .ToListAsync(cancellationToken);
+
+        return new PagedResult<UserProfileDto>(
+            entities.Select(MapUserProfile).ToList(),
+            safePage,
+            safePageSize,
+            total);
+    }
+
+    private IQueryable<ApplicationUser> BuildUsersQuery(string? search, string? role, UserStatus? status)
+    {
         var query = db.Users
             .AsNoTracking()
             .Include(u => u.UserRoles)
@@ -124,12 +165,11 @@ public sealed class AuthRepository(IdentityDbContext db) : IAuthRepository
                 ur.Role.IsActive && ur.Role.NormalizedName == normalizedRole));
         }
 
-        var entities = await query
-            .OrderByDescending(u => u.CreatedAt)
-            .ThenBy(u => u.Id)
-            .ToListAsync(cancellationToken);
+        return query;
+    }
 
-        return entities.Select(u => new UserProfileDto(
+    private static UserProfileDto MapUserProfile(ApplicationUser u) =>
+        new(
             u.Id,
             u.Email,
             u.FullName,
@@ -140,9 +180,7 @@ public sealed class AuthRepository(IdentityDbContext db) : IAuthRepository
                 .Select(ur => ur.Role.Name!)
                 .OrderBy(r => r)
                 .ToList(),
-            u.CreatedAt
-        )).ToList();
-    }
+            u.CreatedAt);
 
     public async Task<IReadOnlyList<string>> SetUserRolesAsync(
         int targetUserId,

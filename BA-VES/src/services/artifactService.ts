@@ -1,4 +1,21 @@
-import { apiClient } from "./apiClient";
+import { apiClient, API_BASE_URL } from "./apiClient";
+
+export interface DocImageUploadDto {
+  url: string;
+  fileName: string;
+  originalFileName: string;
+  mimeType: string;
+  sizeBytes: number;
+}
+
+/** Absolute URL để TipTap / hồ sơ chuyên gia load ảnh từ API wwwroot. */
+export function resolveDocImageUrl(pathOrUrl: string): string {
+  const raw = (pathOrUrl || "").trim();
+  if (!raw) return raw;
+  if (/^https?:\/\//i.test(raw) || raw.startsWith("data:")) return raw;
+  const base = API_BASE_URL.replace(/\/$/, "");
+  return raw.startsWith("/") ? `${base}${raw}` : `${base}/${raw}`;
+}
 
 export interface ArtifactTemplateSectionDto {
   id: number;
@@ -173,5 +190,15 @@ export const artifactService = {
 
   async getSubmissionById(id: number): Promise<SubmissionDto> {
     return apiClient.get<SubmissionDto>(`/api/submissions/${id}`);
+  },
+
+  /** Upload ảnh Docs → wwwroot/uploads/docs/{sessionId}/ */
+  async uploadDocImage(sessionId: number, file: File): Promise<DocImageUploadDto> {
+    const form = new FormData();
+    form.append("file", file);
+    return apiClient.postForm<DocImageUploadDto>(
+      `/api/sessions/${sessionId}/doc-images`,
+      form
+    );
   },
 };

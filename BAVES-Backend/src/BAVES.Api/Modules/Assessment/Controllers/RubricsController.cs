@@ -41,12 +41,62 @@ public sealed class RubricsController(IAssessmentService assessmentService) : Co
     [ProducesResponseType<IReadOnlyList<BabokTaskDto>>(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status401Unauthorized)]
     public async Task<ActionResult<IReadOnlyList<BabokTaskDto>>> GetBabokTasks(
+        [FromQuery] string? search,
+        [FromQuery] string? knowledgeArea,
         [FromQuery] int? page,
         [FromQuery] int? pageSize,
         CancellationToken cancellationToken)
     {
-        var tasks = await assessmentService.GetBabokTasksAsync(cancellationToken);
+        var tasks = await assessmentService.GetBabokTasksAsync(
+            cancellationToken, search, knowledgeArea);
         return this.OkPaged(tasks, page, pageSize);
+    }
+
+    [HttpPost("/api/babok-tasks")]
+    [Authorize(Roles = "ADMIN")]
+    [ProducesResponseType<BabokTaskDto>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<BabokTaskDto>> CreateBabokTask(
+        [FromBody] UpsertBabokTaskRequest request,
+        CancellationToken cancellationToken)
+    {
+        var created = await assessmentService.CreateBabokTaskAsync(request, cancellationToken);
+        return StatusCode(StatusCodes.Status201Created, created);
+    }
+
+    [HttpPut("/api/babok-tasks/{id:int}")]
+    [Authorize(Roles = "ADMIN")]
+    [ProducesResponseType<BabokTaskDto>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ValidationProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<BabokTaskDto>> UpdateBabokTask(
+        [FromRoute] int id,
+        [FromBody] UpsertBabokTaskRequest request,
+        CancellationToken cancellationToken)
+    {
+        var updated = await assessmentService.UpdateBabokTaskAsync(id, request, cancellationToken);
+        return Ok(updated);
+    }
+
+    [HttpDelete("/api/babok-tasks/{id:int}")]
+    [Authorize(Roles = "ADMIN")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    [ProducesResponseType(StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> DeleteBabokTask(
+        [FromRoute] int id,
+        CancellationToken cancellationToken)
+    {
+        await assessmentService.DeleteBabokTaskAsync(id, cancellationToken);
+        return NoContent();
     }
 
     /// <summary>

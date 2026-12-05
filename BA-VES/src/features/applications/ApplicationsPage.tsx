@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState, type CSSProperties } from "react";
 import {
   AppWindow,
   ArrowLeft,
@@ -12,7 +12,10 @@ import {
   Landmark,
   Loader2,
 } from "lucide-react";
-import { Badge } from "../../components/ui/Badge";
+import { Badge as AstryxBadge } from "@astryxdesign/core/Badge";
+import { Button as AstryxButton } from "@astryxdesign/core/Button";
+import { EmptyState } from "@astryxdesign/core/EmptyState";
+import { PageHeader } from "../../components/common/PageHeader";
 import { Card } from "../../components/ui/Card";
 import { catalogService, type IndustryItem, type ApplicationItem } from "../../services/catalogService";
 import { useApp } from "../../contexts/AppContext";
@@ -28,8 +31,6 @@ const industryIcons: Record<string, typeof Building2> = {
   DEFAULT: FolderKanban,
 };
 
-type ViewLevel = "industries" | "applications" | "scenarios";
-
 export function ApplicationsPage({
   navigate,
 }: {
@@ -40,6 +41,7 @@ export function ApplicationsPage({
   const [industries, setIndustries] = useState<IndustryItem[]>([]);
   const [applications, setApplications] = useState<ApplicationItem[]>([]);
   const [isLoading, setIsLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const view = catalogBrowse.view;
   const selectedIndustry = useMemo(
@@ -54,6 +56,7 @@ export function ApplicationsPage({
   useEffect(() => {
     async function loadData() {
       setIsLoading(true);
+      setLoadError(null);
       try {
         const [indList, appList] = await Promise.allSettled([
           catalogService.getIndustries(),
@@ -61,13 +64,22 @@ export function ApplicationsPage({
         ]);
         if (indList.status === "fulfilled") setIndustries(indList.value || []);
         if (appList.status === "fulfilled") setApplications(appList.value || []);
+
+        const failures = [indList, appList].filter((r) => r.status === "rejected") as PromiseRejectedResult[];
+        if (failures.length === 2) {
+          const msg = failures[0]?.reason?.message || "Không tải được danh mục từ máy chủ.";
+          setLoadError(msg);
+        } else if (indList.status === "rejected") {
+          setLoadError(indList.reason?.message || "Không tải được danh sách ngành.");
+        }
       } catch (err) {
         console.warn("Lỗi tải danh mục ngành từ máy chủ:", err);
+        setLoadError(err instanceof Error ? err.message : "Không tải được danh mục từ máy chủ.");
       } finally {
         setIsLoading(false);
       }
     }
-    loadData();
+    void loadData();
   }, []);
 
   // Nếu state còn trỏ scenarios nhưng thiếu application → hạ về tầng hợp lệ.
@@ -149,16 +161,24 @@ export function ApplicationsPage({
         ? "Chọn ứng dụng để xem kịch bản của ứng dụng đó."
         : "Các kịch bản thuộc ứng dụng đã chọn.";
 
+  const eyebrow =
+    view === "industries"
+      ? "Hệ thống ngành"
+      : view === "applications"
+        ? `Ngành · ${selectedIndustry?.code || ""}`
+        : `Ứng dụng · ${selectedApplication?.code || ""}`;
+
   return (
     <div className="space-y-4 font-sans pb-6">
       <div>
         <button
+          type="button"
           onClick={() => {
             if (view === "scenarios") backFromScenarios();
             else if (view === "applications") backFromApplications();
             else navigate("dashboard");
           }}
-          className="mb-1 inline-flex items-center gap-1.5 text-xs font-semibold text-slate transition hover:text-navy cursor-pointer"
+          className="mb-2 inline-flex items-center gap-1.5 text-xs font-semibold text-slate transition hover:text-navy cursor-pointer"
         >
           <ArrowLeft size={13} />
           {view === "industries"
@@ -167,35 +187,44 @@ export function ApplicationsPage({
               ? "Quay lại Ngành"
               : "Quay lại Ứng dụng"}
         </button>
-        <div className="flex items-center gap-1.5 text-[10px] font-bold uppercase tracking-wider text-brass">
-          <Building2 size={12} />
-          {view === "industries"
-            ? "Hệ thống Ngành"
-            : view === "applications"
-              ? `Ngành · ${selectedIndustry?.code || ""}`
-              : `Ứng dụng · ${selectedApplication?.code || ""}`}
-        </div>
-        <h1 className="mt-0.5 font-display text-xl font-extrabold tracking-tight text-navy sm:text-2xl">
-          {title}
-        </h1>
-        <p className="mt-0.5 text-xs text-slate">{subtitle}</p>
+        <PageHeader eyebrow={eyebrow} title={title} description={subtitle} />
       </div>
 
       {isLoading ? (
-        <div className="grid min-h-56 place-items-center rounded-2xl border border-slate/15 bg-white p-8">
+        <div className="grid min-h-56 place-items-center rounded-2xl border border-slate/15 bg-white/90 p-8 shadow-2xs">
           <div className="flex flex-col items-center gap-2 text-slate text-xs font-semibold">
             <Loader2 className="animate-spin text-navy" size={24} />
             Đang tải danh mục...
           </div>
         </div>
+      ) : loadError ? (
+        <Card className="rounded-2xl p-6">
+          <EmptyState
+            icon={<Building2 size={28} />}
+            title="Không tải được danh mục"
+            description={loadError}
+          />
+          <div className="mt-4 flex justify-center">
+            <AstryxButton
+              label="Thử lại"
+              variant="secondary"
+              size="sm"
+              onClick={() => window.location.reload()}
+            />
+          </div>
+        </Card>
       ) : view === "industries" ? (
         industries.length === 0 ? (
-          <Card className="grid min-h-56 place-items-center p-6 text-center rounded-2xl">
-            <p className="text-sm font-bold text-navy">Chưa có ngành trong hệ thống</p>
+          <Card className="rounded-2xl p-4">
+            <EmptyState
+              icon={<Building2 size={28} />}
+              title="Chưa có ngành trong hệ thống"
+              description="Danh mục ngành sẽ xuất hiện khi quản trị viên cấu hình lĩnh vực đào tạo."
+            />
           </Card>
         ) : (
-          <div className="grid gap-5 grid-cols-1 md:grid-cols-3">
-            {industries.map((industry) => {
+          <div className="grid gap-4 grid-cols-1 md:grid-cols-3">
+            {industries.map((industry, index) => {
               const Icon = industryIcons[industry.code?.toUpperCase() || "DEFAULT"] || industryIcons.DEFAULT;
               const isAvailable = industry.status === "Active" || industry.status === 0;
               const appCount = appCountByIndustry.get(industry.id) || 0;
@@ -203,16 +232,18 @@ export function ApplicationsPage({
               return (
                 <Card
                   key={industry.id}
-                  className="reveal-up group relative flex min-h-[250px] flex-col justify-between overflow-hidden rounded-[24px] border border-slate/15 bg-white p-5 shadow-[0_4px_20px_rgba(16,42,67,0.03)] transition-all duration-300 hover:-translate-y-1 hover:border-navy/30 hover:shadow-[0_16px_36px_rgba(16,42,67,0.08)]"
+                  className="reveal-up group relative flex min-h-[250px] flex-col justify-between overflow-hidden rounded-2xl border border-slate/15 bg-white p-5"
+                  style={{ animationDelay: `${index * 45}ms` } as CSSProperties}
                 >
                   <div>
                     <div className="flex items-start justify-between gap-4">
                       <span className="grid h-11 w-11 place-items-center rounded-2xl bg-navy text-brass shadow-sm transition-transform duration-300 group-hover:scale-105">
                         <Icon size={20} />
                       </span>
-                      <Badge tone={isAvailable ? "green" : "gray"}>
-                        {isAvailable ? "Khả dụng" : "Đang phát triển"}
-                      </Badge>
+                      <AstryxBadge
+                        variant={isAvailable ? "success" : "neutral"}
+                        label={isAvailable ? "Khả dụng" : "Đang phát triển"}
+                      />
                     </div>
                     <p className="mt-4 text-[10px] font-bold uppercase tracking-wider text-slate/75">
                       Industry · {industry.code}
@@ -237,14 +268,14 @@ export function ApplicationsPage({
                       </span>
                     </div>
                     <div className="mt-3">
-                      <button
-                        type="button"
-                        className="flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-xl bg-navy px-3.5 py-1.5 text-xs font-bold text-white shadow-2xs transition-all hover:bg-navy-deep cursor-pointer"
+                      <AstryxButton
+                        label="Xem ứng dụng"
+                        variant="primary"
+                        size="sm"
+                        width="100%"
+                        icon={<ArrowRight size={13} />}
                         onClick={() => openIndustry(industry)}
-                      >
-                        <span>Xem ứng dụng</span>
-                        <ArrowRight size={13} />
-                      </button>
+                      />
                     </div>
                   </div>
                 </Card>
@@ -254,26 +285,40 @@ export function ApplicationsPage({
         )
       ) : view === "applications" ? (
         appsOfIndustry.length === 0 ? (
-          <Card className="grid min-h-56 place-items-center p-6 text-center rounded-2xl">
-            <p className="text-sm font-bold text-navy">Ngành này chưa có ứng dụng</p>
+          <Card className="rounded-2xl p-4">
+            <EmptyState
+              icon={<AppWindow size={28} />}
+              title="Ngành này chưa có ứng dụng"
+              description="Quay lại danh mục ngành hoặc chọn lĩnh vực khác để tiếp tục."
+              actions={
+                <AstryxButton
+                  label="Quay lại ngành"
+                  variant="secondary"
+                  size="sm"
+                  onClick={backFromApplications}
+                />
+              }
+            />
           </Card>
         ) : (
-          <div className="grid gap-5 grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
-            {appsOfIndustry.map((app) => {
+          <div className="grid gap-4 grid-cols-1 md:grid-cols-2 xl:grid-cols-3">
+            {appsOfIndustry.map((app, index) => {
               const isAvailable = app.status === "Active" || app.status === 0;
               return (
                 <Card
                   key={app.id}
-                  className="reveal-up group relative flex min-h-[230px] flex-col justify-between overflow-hidden rounded-[24px] border border-slate/15 bg-white p-5 shadow-[0_4px_20px_rgba(16,42,67,0.03)] transition-all duration-300 hover:-translate-y-1 hover:border-navy/30 hover:shadow-[0_16px_36px_rgba(16,42,67,0.08)]"
+                  className="reveal-up group relative flex min-h-[230px] flex-col justify-between overflow-hidden rounded-2xl border border-slate/15 bg-white p-5"
+                  style={{ animationDelay: `${index * 45}ms` } as CSSProperties}
                 >
                   <div>
                     <div className="flex items-start justify-between gap-4">
-                      <span className="grid h-11 w-11 place-items-center rounded-2xl bg-navy text-brass shadow-sm">
+                      <span className="grid h-11 w-11 place-items-center rounded-2xl bg-navy text-brass shadow-sm transition-transform duration-300 group-hover:scale-105">
                         <AppWindow size={20} />
                       </span>
-                      <Badge tone={isAvailable ? "green" : "gray"}>
-                        {isAvailable ? "Khả dụng" : "Đang phát triển"}
-                      </Badge>
+                      <AstryxBadge
+                        variant={isAvailable ? "success" : "neutral"}
+                        label={isAvailable ? "Khả dụng" : "Đang phát triển"}
+                      />
                     </div>
                     <p className="mt-4 text-[10px] font-bold uppercase tracking-wider text-slate/75">
                       Application · {app.code}
@@ -286,14 +331,14 @@ export function ApplicationsPage({
                     </p>
                   </div>
                   <div className="mt-4">
-                    <button
-                      type="button"
-                      className="flex min-h-[34px] w-full items-center justify-center gap-1.5 rounded-xl bg-navy px-3.5 py-1.5 text-xs font-bold text-white shadow-2xs transition-all hover:bg-navy-deep cursor-pointer"
+                    <AstryxButton
+                      label="Xem kịch bản"
+                      variant="primary"
+                      size="sm"
+                      width="100%"
+                      icon={<ArrowRight size={13} />}
                       onClick={() => openApplication(app)}
-                    >
-                      <span>Xem kịch bản</span>
-                      <ArrowRight size={13} />
-                    </button>
+                    />
                   </div>
                 </Card>
               );

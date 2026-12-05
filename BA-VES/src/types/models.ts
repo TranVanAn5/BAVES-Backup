@@ -1,5 +1,5 @@
 export type AppRole = "learner" | "instructor" | "admin" | "expert";
-export type RouteKey = "landing" | "login" | "register" | "role-selection" | "dashboard" | "applications" | "scenarios" | "scenario-detail" | "cohorts" | "planning" | "simulation" | "analysis" | "artifacts" | "docs" | "assessment" | "progress" | "instructor" | "admin" | "expert" | "payment" | "cart" | "booking";
+export type RouteKey = "landing" | "login" | "register" | "role-selection" | "dashboard" | "applications" | "scenarios" | "scenario-detail" | "cohorts" | "planning" | "simulation" | "simulation-review" | "session-artifacts-review" | "analysis" | "artifacts" | "docs" | "assessment" | "progress" | "simulation-history" | "instructor" | "admin" | "expert" | "payment" | "cart" | "booking";
 
 
 export interface Stakeholder {

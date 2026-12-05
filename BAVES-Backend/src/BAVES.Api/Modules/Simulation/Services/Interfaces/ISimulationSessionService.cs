@@ -194,6 +194,14 @@ public interface ISimulationSessionService
         int sessionId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Mở lại phiên đã Completed → Active để learner chỉnh sửa tiếp (Làm lại).
+    /// </summary>
+    Task<SessionDto?> ReopenSessionAsync(
+        int learnerId,
+        int sessionId,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<ScenarioEventAvailabilityDto>?> GetSessionEventCatalogAsync(
         int learnerId,
         int sessionId,

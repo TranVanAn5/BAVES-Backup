@@ -121,6 +121,21 @@ export const simulationService = {
     return apiClient.post<SessionDto>("/api/sessions", { scenarioVersionId });
   },
 
+  /** Phiên Active/Submitted mới nhất của learner trên một scenario (chưa nghiệm thu). */
+  async findOpenSessionForScenario(
+    scenarioVersionId: number
+  ): Promise<SessionHistoryItemDto | null> {
+    const sessions = await this.getMySessions({ scenarioVersionId });
+    const isOpen = (status: string | number) => {
+      const s = String(status).toLowerCase();
+      return s === "0" || s === "active" || s === "1" || s === "submitted";
+    };
+    const open = sessions
+      .filter((s) => isOpen(s.status))
+      .sort((a, b) => new Date(b.startedAt).getTime() - new Date(a.startedAt).getTime());
+    return open[0] ?? null;
+  },
+
   // Lấy chi tiết session: GET /api/sessions/{id}
   async getSession(id: number): Promise<SessionDto> {
     return apiClient.get<SessionDto>(`/api/sessions/${id}`);
@@ -173,6 +188,11 @@ export const simulationService = {
   // API: POST /api/sessions/{id}/abandon (Hủy bỏ phiên thực hành)
   async abandonSession(id: number): Promise<SessionDto> {
     return apiClient.post<SessionDto>(`/api/sessions/${id}/abandon`);
+  },
+
+  // API: POST /api/sessions/{id}/reopen (Làm lại: Completed → Active)
+  async reopenSession(id: number): Promise<SessionDto> {
+    return apiClient.post<SessionDto>(`/api/sessions/${id}/reopen`);
   },
 
   // API: GET /api/sessions/{sessionId}/events (Lấy danh sách sự kiện đã kích hoạt trong phiên)

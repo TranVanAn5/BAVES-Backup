@@ -7,6 +7,8 @@ using BAVES.Api.Modules.Commerce.Models.Entities;
 using BAVES.Api.Modules.Commerce.Models.Enums;
 using BAVES.Api.Modules.Commerce.Repositories.Interfaces;
 using BAVES.Api.Modules.Commerce.Services.Interfaces;
+using BAVES.Api.Modules.Notifications.Models.Enums;
+using BAVES.Api.Modules.Notifications.Services.Interfaces;
 using Microsoft.Extensions.Logging;
 
 namespace BAVES.Api.Modules.Commerce.Services;
@@ -18,6 +20,7 @@ public class PaymentWebhookService : IPaymentWebhookService
     private readonly IEntitlementRepository _entitlementRepository;
     private readonly ICreditLedgerRepository _creditLedgerRepository;
     private readonly IPaymentGateway _paymentGateway;
+    private readonly INotificationPublisher? _notificationPublisher;
     private readonly ILogger<PaymentWebhookService> _logger;
 
     public PaymentWebhookService(
@@ -26,20 +29,22 @@ public class PaymentWebhookService : IPaymentWebhookService
         IEntitlementRepository entitlementRepository,
         ICreditLedgerRepository creditLedgerRepository,
         IPaymentGateway paymentGateway,
-        ILogger<PaymentWebhookService> logger)
+        ILogger<PaymentWebhookService> logger,
+        INotificationPublisher? notificationPublisher = null)
     {
         _orderRepository = orderRepository;
         _webhookRepository = webhookRepository;
         _entitlementRepository = entitlementRepository;
         _creditLedgerRepository = creditLedgerRepository;
         _paymentGateway = paymentGateway;
+        _notificationPublisher = notificationPublisher;
         _logger = logger;
     }
 
     public async Task<WebhookProcessResult> ProcessPayOsWebhookAsync(PayOsWebhookPayload payload, string rawBody, CancellationToken ct = default)
     {
         // 1. Kiểm tra chữ ký bảo mật
-        if (!_paymentGateway.VerifyWebhookSignature(payload))
+        if (!_paymentGateway.VerifyWebhookSignature(payload, rawBody))
         {
             _logger.LogWarning("PayOS webhook verification failed. Invalid signature.");
             return new WebhookProcessResult(false, "Chữ ký webhook không hợp lệ.");
@@ -50,9 +55,13 @@ public class PaymentWebhookService : IPaymentWebhookService
             return new WebhookProcessResult(false, "Dữ liệu webhook rỗng.");
         }
 
+        if (!string.Equals(payload.Code, "00", StringComparison.Ordinal))
+        {
+            return new WebhookProcessResult(false, "PayOS báo giao dịch không thành công.");
+        }
+
         var orderCode = payload.Data.OrderCode;
         var eventId = payload.Data.Reference ?? $"{orderCode}_{payload.Data.TransactionDateTime}";
-        var payloadHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawBody)));
 
         // 2. Chống xử lý trùng lặp (Idempotency) qua Repository
         var isDuplicate = await _webhookRepository.HasEventProcessedAsync("PayOS", eventId, ct);
@@ -80,87 +89,162 @@ public class PaymentWebhookService : IPaymentWebhookService
         {
             _logger.LogError("Amount mismatch for order {OrderCode}: expected {Expected}, got {Actual}",
                 orderCode, order.Amount, payload.Data.Amount);
+            if (_notificationPublisher is not null)
+            {
+                await _notificationPublisher.TryNotifyAsync(
+                    order.UserId,
+                    NotificationType.PaymentFailed,
+                    "Thanh toán không thành công",
+                    $"Đơn #{orderCode} thất bại vì số tiền không khớp. Vui lòng thử lại.",
+                    "/payment",
+                    ct);
+            }
             return new WebhookProcessResult(false, "Số tiền thanh toán không khớp với giá trị đơn hàng.");
         }
 
-        // 5. Mở Transaction cập nhật dữ liệu đồng bộ
-        using var transaction = await _orderRepository.BeginTransactionAsync(ct);
+        return await ConfirmProviderPaymentAsync(orderCode, payload.Data.Amount, eventId, rawBody, ct);
+    }
+
+    public Task<WebhookProcessResult> ConfirmProviderPaymentAsync(
+        long orderCode,
+        int amount,
+        string reference,
+        string rawPayload,
+        CancellationToken ct = default)
+    {
+        var eventId = string.IsNullOrWhiteSpace(reference) ? $"payos-{orderCode}" : reference;
+        return ConfirmPaidCoreAsync(orderCode, amount, eventId, rawPayload, ct);
+    }
+
+    private async Task<WebhookProcessResult> ConfirmPaidCoreAsync(
+        long orderCode,
+        int amount,
+        string eventId,
+        string rawPayload,
+        CancellationToken ct)
+    {
+        var payloadHash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(rawPayload)));
+        var isDuplicate = await _webhookRepository.HasEventProcessedAsync("PayOS", eventId, ct);
+        if (isDuplicate)
+        {
+            return new WebhookProcessResult(true, "Webhook đã được xử lý trước đó.");
+        }
+
+        var order = await _orderRepository.GetByOrderCodeAsync(orderCode, ct);
+        if (order == null)
+        {
+            _logger.LogError("PayOS payment received for unknown OrderCode: {OrderCode}", orderCode);
+            return new WebhookProcessResult(false, $"Không tìm thấy đơn hàng với mã {orderCode}.");
+        }
+
+        if (order.Status == OrderStatus.Paid)
+        {
+            return new WebhookProcessResult(true, "Đơn hàng đã ở trạng thái Paid.");
+        }
+
+        if (amount < (int)order.Amount)
+        {
+            _logger.LogError("Amount mismatch for order {OrderCode}: expected {Expected}, got {Actual}",
+                orderCode, order.Amount, amount);
+            return new WebhookProcessResult(false, "Số tiền thanh toán không khớp với giá trị đơn hàng.");
+        }
+
         try
         {
-            var now = DateTimeOffset.UtcNow;
-            order.Status = OrderStatus.Paid;
-            order.PaidAt = now;
-            await _orderRepository.UpdateAsync(order, ct);
-
-            // Ghi nhận lịch sử giao dịch
-            var paymentTx = new PaymentTransaction
+            await _orderRepository.ExecuteInTransactionAsync(async innerCt =>
             {
-                OrderId = order.Id,
-                Provider = "PayOS",
-                ProviderTransactionId = payload.Data.Reference ?? payload.Data.PaymentLinkId ?? $"{orderCode}",
-                Amount = payload.Data.Amount,
-                Status = PaymentTransactionStatus.Success,
-                SignatureValid = true,
-                RawPayloadJson = rawBody,
-                ReceivedAt = now
-            };
-            await _webhookRepository.AddTransactionAsync(paymentTx, ct);
+                var now = DateTimeOffset.UtcNow;
+                order.Status = OrderStatus.Paid;
+                order.PaidAt = now;
+                await _orderRepository.UpdateAsync(order, innerCt);
 
-            // Cấp entitlement/credits theo từng OrderLine (giỏ hàng); fallback đơn 1 gói
-            if (order.Lines.Count > 0)
-            {
-                foreach (var line in order.Lines.OrderBy(l => l.DisplayOrder))
+                var paymentTx = new PaymentTransaction
                 {
-                    var linePlan = line.Plan ?? order.Plan;
-                    var targetScopeId = line.TargetScopeId ?? TryReadTargetScopeId(line.LineSnapshotJson);
+                    OrderId = order.Id,
+                    Provider = "PayOS",
+                    ProviderTransactionId = eventId,
+                    Amount = amount,
+                    Status = PaymentTransactionStatus.Success,
+                    SignatureValid = true,
+                    RawPayloadJson = rawPayload,
+                    ReceivedAt = now
+                };
+                await _webhookRepository.AddTransactionAsync(paymentTx, innerCt);
+
+                if (order.Lines.Count > 0)
+                {
+                    foreach (var line in order.Lines.OrderBy(l => l.DisplayOrder))
+                    {
+                        var linePlan = line.Plan ?? order.Plan;
+                        var targetScopeId = line.TargetScopeId ?? TryReadTargetScopeId(line.LineSnapshotJson);
+                        await EntitlementGrantHelper.GrantPlanAsync(
+                            order.UserId,
+                            order.Id,
+                            linePlan,
+                            targetScopeId,
+                            now,
+                            _entitlementRepository,
+                            _creditLedgerRepository,
+                            innerCt);
+                    }
+                }
+                else
+                {
+                    var plan = order.Plan;
+                    var targetScopeId = TryReadTargetScopeId(order.PlanSnapshotJson);
                     await EntitlementGrantHelper.GrantPlanAsync(
                         order.UserId,
                         order.Id,
-                        linePlan,
+                        plan,
                         targetScopeId,
                         now,
                         _entitlementRepository,
                         _creditLedgerRepository,
-                        ct);
+                        innerCt);
                 }
-            }
-            else
+
+                var webhookEvent = new PaymentWebhookEvent
+                {
+                    Provider = "PayOS",
+                    EventId = eventId,
+                    PayloadHash = payloadHash,
+                    ReceivedAt = now,
+                    ProcessedAt = now,
+                    Result = "Success"
+                };
+                await _webhookRepository.AddEventAsync(webhookEvent, innerCt);
+
+                await _orderRepository.SaveChangesAsync(innerCt);
+            }, ct);
+
+            _logger.LogInformation("Successfully processed PayOS payment for order {OrderCode}. Entitlements granted.", orderCode);
+
+            if (_notificationPublisher is not null)
             {
-                var plan = order.Plan;
-                var targetScopeId = TryReadTargetScopeId(order.PlanSnapshotJson);
-                await EntitlementGrantHelper.GrantPlanAsync(
+                await _notificationPublisher.TryNotifyAsync(
                     order.UserId,
-                    order.Id,
-                    plan,
-                    targetScopeId,
-                    now,
-                    _entitlementRepository,
-                    _creditLedgerRepository,
+                    NotificationType.PaymentSucceeded,
+                    "Thanh toán thành công",
+                    $"Đơn #{orderCode} đã thanh toán. Quyền truy cập / credit đã được mở.",
+                    "/payment",
                     ct);
             }
 
-            // Ghi nhận sự kiện webhook
-            var webhookEvent = new PaymentWebhookEvent
-            {
-                Provider = "PayOS",
-                EventId = eventId,
-                PayloadHash = payloadHash,
-                ReceivedAt = now,
-                ProcessedAt = now,
-                Result = "Success"
-            };
-            await _webhookRepository.AddEventAsync(webhookEvent, ct);
-
-            await _orderRepository.SaveChangesAsync(ct);
-            await transaction.CommitAsync(ct);
-
-            _logger.LogInformation("Successfully processed PayOS payment for order {OrderCode}. Entitlements granted.", orderCode);
             return new WebhookProcessResult(true, "Xác nhận thanh toán và cấp quyền thành công.");
         }
         catch (Exception ex)
         {
-            await transaction.RollbackAsync(ct);
             _logger.LogError(ex, "Transaction failed while processing PayOS webhook for order {OrderCode}", orderCode);
+            if (_notificationPublisher is not null)
+            {
+                await _notificationPublisher.TryNotifyAsync(
+                    order.UserId,
+                    NotificationType.PaymentFailed,
+                    "Thanh toán gặp lỗi xử lý",
+                    $"Đơn #{orderCode} chưa cấp quyền được. Vui lòng liên hệ hỗ trợ hoặc thử lại.",
+                    "/payment",
+                    ct);
+            }
             throw;
         }
     }

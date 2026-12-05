@@ -39,3 +39,12 @@ docker-data/
 
 # Temporary Render Artifacts
 render_revised_word/
+
+# Docs images uploaded to wwwroot (keep folder markers)
+**/wwwroot/uploads/docs/**
+!**/wwwroot/uploads/docs/.gitkeep
+!**/wwwroot/uploads/docs/**/.gitkeep
+
+# Local API publish dumps
+artifacts/
+

@@ -31,10 +31,31 @@ public sealed class AssessmentRepository(AssessmentDbContext db) : IAssessmentRe
     }
 
     public async Task<IReadOnlyList<BabokTaskDto>> GetBabokTasksAsync(
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        string? search = null,
+        string? knowledgeAreaCode = null)
     {
-        return await db.BabokTasks
-            .AsNoTracking()
+        var query = db.BabokTasks.AsNoTracking().AsQueryable();
+
+        if (!string.IsNullOrWhiteSpace(knowledgeAreaCode))
+        {
+            var area = knowledgeAreaCode.Trim();
+            query = query.Where(t => t.KnowledgeAreaCode == area);
+        }
+
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var term = search.Trim();
+            query = query.Where(t =>
+                t.Code.Contains(term) ||
+                t.Name.Contains(term) ||
+                t.KnowledgeAreaCode.Contains(term) ||
+                t.KnowledgeAreaName.Contains(term) ||
+                (t.Purpose != null && t.Purpose.Contains(term)) ||
+                (t.Description != null && t.Description.Contains(term)));
+        }
+
+        return await query
             .OrderBy(t => t.DisplayOrder)
             .ThenBy(t => t.Id)
             .Select(t => new BabokTaskDto(
@@ -49,6 +70,70 @@ public sealed class AssessmentRepository(AssessmentDbContext db) : IAssessmentRe
                 t.DisplayOrder))
             .ToListAsync(cancellationToken);
     }
+
+    public Task<BabokTask?> GetBabokTaskTrackedAsync(
+        int id,
+        CancellationToken cancellationToken = default)
+    {
+        return db.BabokTasks.FirstOrDefaultAsync(t => t.Id == id, cancellationToken);
+    }
+
+    public Task<bool> BabokTaskCodeExistsAsync(
+        string babokVersion,
+        string code,
+        int? exceptId,
+        CancellationToken cancellationToken = default)
+    {
+        var query = db.BabokTasks.AsNoTracking()
+            .Where(t => t.BabokVersion == babokVersion && t.Code == code);
+        if (exceptId is int id)
+        {
+            query = query.Where(t => t.Id != id);
+        }
+
+        return query.AnyAsync(cancellationToken);
+    }
+
+    public Task<int> CountCriteriaForBabokTaskAsync(
+        int babokTaskId,
+        CancellationToken cancellationToken = default)
+    {
+        return db.RubricCriteria.CountAsync(c => c.BabokTaskId == babokTaskId, cancellationToken);
+    }
+
+    public async Task<BabokTaskDto> AddBabokTaskAsync(
+        BabokTask task,
+        CancellationToken cancellationToken = default)
+    {
+        db.BabokTasks.Add(task);
+        await db.SaveChangesAsync(cancellationToken);
+        return ToBabokTaskDto(task);
+    }
+
+    public Task SaveBabokTaskAsync(CancellationToken cancellationToken = default)
+    {
+        return db.SaveChangesAsync(cancellationToken);
+    }
+
+    public async Task DeleteBabokTaskAsync(
+        BabokTask task,
+        CancellationToken cancellationToken = default)
+    {
+        db.BabokTasks.Remove(task);
+        await db.SaveChangesAsync(cancellationToken);
+    }
+
+    private static BabokTaskDto ToBabokTaskDto(BabokTask task) =>
+        new(
+            task.Id,
+            task.KnowledgeAreaCode,
+            task.KnowledgeAreaName,
+            task.Code,
+            task.Name,
+            task.Purpose,
+            task.Description,
+            task.BabokVersion,
+            task.DisplayOrder);
 
     public async Task<bool> AllBabokTasksExistAsync(
         IReadOnlyCollection<int> babokTaskIds,
@@ -336,7 +421,8 @@ public sealed class AssessmentRepository(AssessmentDbContext db) : IAssessmentRe
                 r.Status.ToString(),
                 r.RequestedAt,
                 r.AcceptedAt,
-                r.CompletedAt))
+                r.CompletedAt,
+                null))
             .ToListAsync(cancellationToken);
 
         return list;
@@ -358,7 +444,8 @@ public sealed class AssessmentRepository(AssessmentDbContext db) : IAssessmentRe
             request.Status.ToString(),
             request.RequestedAt,
             request.AcceptedAt,
-            request.CompletedAt);
+            request.CompletedAt,
+            null);
     }
 
     public async Task<bool> TryAcceptReviewRequestAsync(
@@ -366,12 +453,28 @@ public sealed class AssessmentRepository(AssessmentDbContext db) : IAssessmentRe
         int reviewerId,
         CancellationToken cancellationToken = default)
     {
-        // Khóa đồng thời tối ưu (Atomic Conditional Update)
+        // Khóa đồng thời tối ưu (Atomic Conditional Update): Pending chưa ai nhận.
         var affected = await db.ReviewRequests
             .Where(r => r.Id == requestId && r.Status == ReviewRequestStatus.Pending && r.AssignedReviewerId == null)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(r => r.Status, ReviewRequestStatus.Accepted)
                 .SetProperty(r => r.AssignedReviewerId, reviewerId)
+                .SetProperty(r => r.AcceptedAt, DateTimeOffset.UtcNow),
+                cancellationToken);
+
+        if (affected > 0)
+        {
+            return true;
+        }
+
+        // Pending nhưng đã gắn đúng reviewer (trạng thái lệch): chỉ nâng Status → Accepted.
+        affected = await db.ReviewRequests
+            .Where(r =>
+                r.Id == requestId
+                && r.Status == ReviewRequestStatus.Pending
+                && r.AssignedReviewerId == reviewerId)
+            .ExecuteUpdateAsync(s => s
+                .SetProperty(r => r.Status, ReviewRequestStatus.Accepted)
                 .SetProperty(r => r.AcceptedAt, DateTimeOffset.UtcNow),
                 cancellationToken);
 

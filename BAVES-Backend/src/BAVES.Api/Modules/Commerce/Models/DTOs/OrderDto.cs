@@ -30,6 +30,43 @@ public record OrderLineDto(
     int DisplayOrder
 );
 
+public record AdminPaymentOrderDto(
+    int Id,
+    long OrderCode,
+    int UserId,
+    string? LearnerName,
+    string? LearnerEmail,
+    string PlanName,
+    string? LineSummary,
+    decimal Amount,
+    string Currency,
+    OrderStatus Status,
+    string? PaymentProvider,
+    string? PaymentStatus,
+    DateTimeOffset CreatedAt,
+    DateTimeOffset ExpiresAt,
+    DateTimeOffset? PaidAt
+);
+
+public record AdminPaymentSummaryDto(
+    decimal PaidRevenue,
+    int PaidCount,
+    decimal PendingAmount,
+    int PendingCount,
+    int ProblemCount,
+    int CancelledCount,
+    int RefundedCount
+);
+
+public record AdminPaymentListDto(
+    AdminPaymentSummaryDto Summary,
+    IReadOnlyList<AdminPaymentOrderDto> Items,
+    int Page,
+    int PageSize,
+    int Total,
+    int TotalPages
+);
+
 public record OrderDto(
     int Id,
     long OrderCode,
@@ -44,5 +81,9 @@ public record OrderDto(
     DateTimeOffset CreatedAt,
     DateTimeOffset ExpiresAt,
     DateTimeOffset? PaidAt,
-    IReadOnlyList<OrderLineDto>? Lines = null
+    IReadOnlyList<OrderLineDto>? Lines = null,
+    string? PaymentAccountNumber = null,
+    string? PaymentAccountName = null,
+    string? PaymentBankBin = null,
+    string? PaymentDescription = null
 );

@@ -16,6 +16,10 @@ public class Order
     public string? IdempotencyKey { get; set; }
     public string? CheckoutUrl { get; set; }
     public string? QrCode { get; set; }
+    public string? PaymentBankBin { get; set; }
+    public string? PaymentAccountNumber { get; set; }
+    public string? PaymentAccountName { get; set; }
+    public string? PaymentDescription { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset ExpiresAt { get; set; }
     public DateTimeOffset? PaidAt { get; set; }

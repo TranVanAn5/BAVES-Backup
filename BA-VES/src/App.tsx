@@ -1,24 +1,17 @@
-import { useEffect } from "react";
+﻿import { useEffect } from "react";
 import { Theme } from "@astryxdesign/core/theme";
 import { neutralTheme } from "@astryxdesign/theme-neutral/built";
 import { AppProvider } from "./contexts/AppContext";
 import { AppRoutes } from "./routes/AppRoutes";
+import { SystemToastHost } from "./components/ui/SystemToastHost";
+import { SystemConfirmHost } from "./components/ui/SystemConfirmHost";
+import { RealtimeBridge } from "./components/RealtimeBridge";
 
 export default function App() {
   useEffect(() => {
-    // 1. Chặn context menu chuột phải của trình duyệt
-    const handleContextMenu = (e: MouseEvent) => {
-      // Cho phép chuột phải trong thẻ input/textarea để thao tác copy/paste
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)) {
-        return;
-      }
-      e.preventDefault();
-    };
-
-    // 2. Chặn các phím tắt duyệt web (chỉ kích hoạt trên production để tránh vô tình mất bài thi)
+    // Chặn một số phím tắt trên production (tránh reload/in/lưu nhầm khi làm bài).
+    // Không chặn chuột phải — giữ menu ngữ cảnh mặc định của trình duyệt.
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Cho phép F5 và Ctrl+R khi đang ở môi trường dev để cập nhật code mượt mà
       if (import.meta.env.DEV) return;
 
       const isMac = navigator.platform.toUpperCase().indexOf("MAC") >= 0;
@@ -38,19 +31,17 @@ export default function App() {
       }
     };
 
-    window.addEventListener("contextmenu", handleContextMenu);
     window.addEventListener("keydown", handleKeyDown);
-
-    return () => {
-      window.removeEventListener("contextmenu", handleContextMenu);
-      window.removeEventListener("keydown", handleKeyDown);
-    };
+    return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
   return (
     <Theme theme={neutralTheme} mode="light">
       <AppProvider>
+        <RealtimeBridge />
         <AppRoutes />
+        <SystemToastHost />
+        <SystemConfirmHost />
       </AppProvider>
     </Theme>
   );

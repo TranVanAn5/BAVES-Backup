@@ -6,7 +6,6 @@ using BAVES.Api.Modules.Scenario.Models.Enums;
 using BAVES.Api.Modules.Scenario.Models.Requests;
 using BAVES.Api.Modules.Scenario.Repositories.Interfaces;
 using BAVES.Api.Modules.Scenario.Services;
-using BAVES.Api.Modules.Training.Services.Interfaces;
 using BAVES.Api.Shared.Exceptions;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
@@ -23,7 +22,6 @@ namespace BAVES.UnitTests.Scenario;
 public class ScenarioAuthoringWorkflowTests
 {
     private readonly Mock<IScenarioAuthoringRepository> _authoringRepoMock = new();
-    private readonly Mock<IAssignmentService> _assignmentServiceMock = new();
     private readonly Mock<IUserService> _userServiceMock = new();
     private readonly ScenarioDbContext _dbContext;
     private readonly ScenarioAuthoringService _sut;
@@ -38,7 +36,6 @@ public class ScenarioAuthoringWorkflowTests
         _sut = new ScenarioAuthoringService(
             _authoringRepoMock.Object,
             _dbContext,
-            _assignmentServiceMock.Object,
             _userServiceMock.Object);
     }
 
@@ -371,7 +368,7 @@ public class ScenarioAuthoringWorkflowTests
 
         // Assert
         await act.Should().ThrowAsync<UnauthorizedAccessException>()
-            .WithMessage("*not have permission to update*");
+            .WithMessage("*owning instructor*");
     }
 
     #endregion
@@ -411,7 +408,18 @@ public class ScenarioAuthoringWorkflowTests
             BARole = "Senior Business Analyst",
             Assignment = "Interview stakeholders and specify business requirements",
             IsPublished = false,
-            StakeholderPersonas = new List<StakeholderPersona> { persona }
+            StakeholderPersonas = new List<StakeholderPersona> { persona },
+            Sprints =
+            [
+                new ScenarioSprint
+                {
+                    SprintNo = 1,
+                    Focus = "Elicitation",
+                    DurationValue = 1,
+                    DurationUnit = "weeks",
+                    TemplateCodes = "DEL-02,DEL-03"
+                }
+            ]
         };
 
         _authoringRepoMock.Setup(r => r.GetVersionForPublishAsync(versionId, It.IsAny<CancellationToken>()))
@@ -536,7 +544,18 @@ public class ScenarioAuthoringWorkflowTests
             BusinessObjectives = "Objectives",
             BARole = "Lead BA",
             Assignment = "BA assignment",
-            IsPublished = false
+            IsPublished = false,
+            Sprints =
+            [
+                new ScenarioSprint
+                {
+                    SprintNo = 1,
+                    Focus = "Plan and elicit",
+                    DurationValue = 1,
+                    DurationUnit = "weeks",
+                    TemplateCodes = "DEL-02"
+                }
+            ]
         };
         _authoringRepoMock.Setup(r => r.GetVersionWithAggregateForUpdateAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(version);
         _authoringRepoMock.Setup(r => r.GetVersionDefinitionAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(version);
@@ -646,7 +665,18 @@ public class ScenarioAuthoringWorkflowTests
             BARole = "BA",
             Assignment = "Task",
             IsPublished = false,
-            StakeholderPersonas = new List<StakeholderPersona> { persona }
+            StakeholderPersonas = new List<StakeholderPersona> { persona },
+            Sprints =
+            [
+                new ScenarioSprint
+                {
+                    SprintNo = 1,
+                    Focus = "Draft to publish",
+                    DurationValue = 1,
+                    DurationUnit = "weeks",
+                    TemplateCodes = "DEL-04"
+                }
+            ]
         };
 
         _authoringRepoMock.Setup(r => r.GetVersionForPublishAsync(1, It.IsAny<CancellationToken>())).ReturnsAsync(version);
@@ -835,7 +865,18 @@ public class ScenarioAuthoringWorkflowTests
             Assignment = "Interview stakeholders",
             IsPublished = false,
             Status = ScenarioStatus.Draft,
-            StakeholderPersonas = new List<StakeholderPersona> { persona }
+            StakeholderPersonas = new List<StakeholderPersona> { persona },
+            Sprints =
+            [
+                new ScenarioSprint
+                {
+                    SprintNo = 1,
+                    Focus = "Ready for review",
+                    DurationValue = 1,
+                    DurationUnit = "weeks",
+                    TemplateCodes = "DEL-02,DEL-03"
+                }
+            ]
         };
 
     #endregion

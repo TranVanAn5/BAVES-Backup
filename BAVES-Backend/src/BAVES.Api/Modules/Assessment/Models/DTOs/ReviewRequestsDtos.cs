@@ -9,7 +9,8 @@ public sealed record ReviewRequestDto(
     string Status,
     DateTimeOffset RequestedAt,
     DateTimeOffset? AcceptedAt,
-    DateTimeOffset? CompletedAt
+    DateTimeOffset? CompletedAt,
+    string? LearnerName = null
 );
 
 public sealed record ArtifactSnapshotDto(
@@ -18,13 +19,18 @@ public sealed record ArtifactSnapshotDto(
     string ArtifactType,
     int VersionNo,
     string? PlainTextContent,
-    string? StructuredContentJson
+    string? StructuredContentJson,
+    string? TemplateCode = null,
+    string? DeliverableCode = null,
+    string? HtmlContent = null
 );
 
 public sealed record PlanSnapshotDto(
     string? Objective,
     string? Approach,
-    string? ExpectedOutputs
+    string? ExpectedOutputs,
+    string? Source = null,
+    int? SourceArtifactId = null
 );
 
 public sealed record AnalysisItemSnapshotDto(
@@ -82,7 +88,50 @@ public sealed record SprintReviewEvidenceDto(
     decimal? Score,
     string? Decision,
     string? Digest,
-    IReadOnlyList<string> ChallengeQuestions
+    IReadOnlyList<string> ChallengeQuestions,
+    string? ChairSpeakerName = null,
+    string? ChairReply = null,
+    IReadOnlyList<string>? ImprovementNotes = null,
+    IReadOnlyList<string>? ApprovedPoints = null
+);
+
+public sealed record ReviewScenarioSprintBriefDto(
+    int SprintNo,
+    string Focus,
+    string? TemplateCodes,
+    int DurationValue,
+    string DurationUnit
+);
+
+/// <summary>
+/// Brief kịch bản để chuyên gia đọc vấn đề / nhiệm vụ trước khi chấm hồ sơ learner.
+/// </summary>
+public sealed record ReviewScenarioBriefDto(
+    int ScenarioVersionId,
+    string ScenarioCode,
+    string ScenarioTitle,
+    string? ScenarioDescription,
+    string Difficulty,
+    string? Summary,
+    string BusinessContext,
+    string BusinessProblem,
+    string BusinessObjectives,
+    string BARole,
+    string? Assignment,
+    string? InScope,
+    string? OutOfScope,
+    string? KnownConstraints,
+    IReadOnlyList<ReviewScenarioSprintBriefDto> Sprints
+);
+
+public sealed record ReviewInterviewMessageDto(
+    int Id,
+    string SenderType,
+    string SpeakerName,
+    string? StakeholderRole,
+    int? SessionAgentId,
+    string Content,
+    DateTimeOffset CreatedAt
 );
 
 public sealed record ReviewCaseDossierDto(
@@ -93,12 +142,16 @@ public sealed record ReviewCaseDossierDto(
     string Status,
     string? RequestNote,
     DateTimeOffset RequestedAt,
+    ReviewScenarioBriefDto? ScenarioBrief,
+    IReadOnlyList<ReviewInterviewMessageDto> InterviewMessages,
     ArtifactSnapshotDto Artifact,
+    IReadOnlyList<ArtifactSnapshotDto> Artifacts,
     PlanSnapshotDto? Plan,
     IReadOnlyList<AnalysisItemSnapshotDto> AnalysisItems,
     AIPracticeFeedbackDto? AIFeedback,
     IReadOnlyList<SprintReviewEvidenceDto> SprintReviews,
-    IReadOnlyList<ReviewRubricCriterionDto> RubricCriteria
+    IReadOnlyList<ReviewRubricCriterionDto> RubricCriteria,
+    string? LearnerName = null
 );
 
 public sealed record FinalSubmissionReportDto(
@@ -124,7 +177,11 @@ public sealed record CompetencySessionScoreDto(
     decimal? AiSuggestedScore,
     decimal? ExpertFinalScore,
     decimal? SprintAverageScore,
-    decimal? DisplayScore
+    decimal? DisplayScore,
+    string? ScenarioDifficulty = null,
+    decimal? DifficultyFactor = null,
+    decimal? AdjustedScore = null,
+    decimal? MixWeight = null
 );
 
 public sealed record CompetencyKnowledgeAreaDto(
@@ -141,5 +198,7 @@ public sealed record CompetencyProgressDto(
     int CompletedSessions,
     decimal? AverageDisplayScore,
     IReadOnlyList<CompetencySessionScoreDto> Sessions,
-    IReadOnlyList<CompetencyKnowledgeAreaDto> KnowledgeAreas
+    IReadOnlyList<CompetencyKnowledgeAreaDto> KnowledgeAreas,
+    decimal? AverageRawScore = null,
+    string ScoreModel = "difficulty-adjusted-v1"
 );

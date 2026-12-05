@@ -4,24 +4,15 @@ Bản sao cục bộ của workspace `D:\BA-VES` (FE + BE + `docs`), **không** 
 
 - Nguồn: `D:\BA-VES`
 - Bản sao: `D:\BA-VES-backup`
-- Đã loại: `node_modules`, `bin`/`obj`, `dist`, `.git` cũ, `.env`
-- Repo đang dùng tại `D:\BA-VES` **không bị đổi** remote / file
+- Đồng bộ lần cuối: 2026-12-05, theo đúng thư mục đang làm việc (kể cả phần chưa commit ở repo chính)
+- Đã loại: `node_modules`, `bin`/`obj`, `dist`, `.git` của FE/BE, `.env`, avatar upload
+- Repo đang dùng tại `D:\BA-VES` không bị đổi remote
 
-## Đẩy lên GitHub repo mới (một lần)
+## Đẩy lên GitHub dự phòng
 
-1. Tạo repo trống trên GitHub (ví dụ `BA-VES-backup`), **không** tick README.
-2. Trong PowerShell:
-
-```powershell
-cd D:\BA-VES-backup
-git remote add origin https://github.com/<USER>/<REPO>.git
-git push -u origin main
-```
-
-Nếu chưa có GitHub CLI, cài [gh](https://cli.github.com/) rồi:
+Remote đã gắn `https://github.com/TranVanAn5/BAVES-Backup.git`.
 
 ```powershell
 cd D:\BA-VES-backup
-gh auth login
-gh repo create BA-VES-backup --private --source=. --remote=origin --push
+git push origin main
 ```

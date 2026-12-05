@@ -9,8 +9,8 @@ interface ByokModalProps {
 }
 
 export function ByokModal({ isOpen, onClose }: ByokModalProps) {
-  const [provider, setProvider] = useState<"OpenAI" | "Gemini">("Gemini");
-  const [model, setModel] = useState("gemini-2.5-flash");
+  const provider = "Gemini" as const;
+  const model = "gemini-3.5-flash-lite";
   const [apiKey, setApiKey] = useState("");
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
@@ -19,19 +19,6 @@ export function ByokModal({ isOpen, onClose }: ByokModalProps) {
     if (isOpen) {
       const saved = aiService.getSavedConfig();
       if (saved) {
-        setProvider(saved.provider);
-        // Tự động nâng cấp các model Gemini cũ sang 2.5 Flash
-        let targetModel = saved.model;
-        if (
-          saved.provider === "Gemini" &&
-          (targetModel === "gemini-1.5-pro" ||
-            targetModel === "gemini-1.5-flash" ||
-            targetModel === "gemini-2.0-flash" ||
-            !targetModel)
-        ) {
-          targetModel = "gemini-2.5-flash";
-        }
-        setModel(targetModel);
         setApiKey(saved.apiKey);
       }
       setTestResult(null);
@@ -39,12 +26,6 @@ export function ByokModal({ isOpen, onClose }: ByokModalProps) {
   }, [isOpen]);
 
   if (!isOpen) return null;
-
-  const handleProviderChange = (p: "OpenAI" | "Gemini") => {
-    setProvider(p);
-    setModel(p === "Gemini" ? "gemini-2.5-flash" : "gpt-4o");
-    setTestResult(null);
-  };
 
   const handleTestConnection = async () => {
     if (!apiKey.trim()) {
@@ -114,60 +95,22 @@ export function ByokModal({ isOpen, onClose }: ByokModalProps) {
         </div>
 
         <div className="mt-5 space-y-4 text-xs font-sans">
-          {/* Provider Selection */}
-          <div>
-            <label className="block font-bold text-navy uppercase text-[10px] tracking-wider mb-1.5">
-              Nhà cung cấp AI (Provider)
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => handleProviderChange("Gemini")}
-                className={`flex items-center justify-center gap-2 rounded-xl border p-2.5 font-bold transition-all ${
-                  provider === "Gemini"
-                    ? "border-navy bg-navy text-white shadow-sm"
-                    : "border-slate/20 bg-offwhite text-slate hover:border-slate/40 hover:text-navy"
-                }`}
-              >
-                <Sparkles size={14} className="text-brass" /> Google Gemini
-              </button>
-              <button
-                type="button"
-                onClick={() => handleProviderChange("OpenAI")}
-                className={`flex items-center justify-center gap-2 rounded-xl border p-2.5 font-bold transition-all ${
-                  provider === "OpenAI"
-                    ? "border-navy bg-navy text-white shadow-sm"
-                    : "border-slate/20 bg-offwhite text-slate hover:border-slate/40 hover:text-navy"
-                }`}
-              >
-                OpenAI (ChatGPT)
-              </button>
+          <div className="flex items-center gap-2 rounded-xl border border-navy bg-navy px-3 py-2.5 text-white">
+            <Sparkles size={14} className="shrink-0 text-brass" />
+            <div>
+              <p className="font-bold">Google Gemini</p>
+              <p className="text-[11px] text-white/70">Key miễn phí trên Google AI Studio.</p>
             </div>
           </div>
 
           {/* Model Selection */}
           <div>
             <label className="block font-bold text-navy uppercase text-[10px] tracking-wider mb-1.5">
-              Mô hình (Model)
+              Mô hình
             </label>
-            <select
-              value={model}
-              onChange={(e) => setModel(e.target.value)}
-              className="h-10 w-full rounded-xl border border-slate/20 bg-white px-3 font-medium text-navy outline-none focus:border-navy focus:ring-2 focus:ring-navy/10"
-            >
-              {provider === "Gemini" ? (
-                <>
-                  <option value="gemini-2.5-flash">Gemini 2.5 Flash (Khuyên dùng - Nhanh & Ổn định)</option>
-                  <option value="gemini-2.5-pro">Gemini 2.5 Pro (Suy luận sâu)</option>
-                </>
-              ) : (
-                <>
-                  <option value="gpt-4o">GPT-4o (Khuyên dùng)</option>
-                  <option value="gpt-4o-mini">GPT-4o Mini (Tiết kiệm)</option>
-                  <option value="o1-preview">OpenAI o1-preview</option>
-                </>
-              )}
-            </select>
+            <p className="flex h-10 items-center rounded-xl border border-slate/15 bg-offwhite px-3 font-semibold text-navy">
+              Gemini 3.5 Flash Lite
+            </p>
           </div>
 
           {/* API Key */}
@@ -179,18 +122,18 @@ export function ByokModal({ isOpen, onClose }: ByokModalProps) {
               type="password"
               value={apiKey}
               onChange={(e) => setApiKey(e.target.value)}
-              placeholder={provider === "Gemini" ? "AIzaSy..." : "sk-..."}
+              placeholder="AQ.... hoặc AIza..."
               className="h-10 w-full rounded-xl border border-slate/20 bg-white px-3 font-mono text-xs text-navy outline-none focus:border-navy focus:ring-2 focus:ring-navy/10"
             />
             <p className="mt-1.5 text-[10px] text-slate/80 leading-relaxed">
               * Lấy API Key chính thức tại{" "}
               <a
-                href={provider === "Gemini" ? "https://aistudio.google.com/app/apikey" : "https://platform.openai.com/api-keys"}
+                href="https://aistudio.google.com/app/apikey"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="font-bold text-navy underline hover:text-brass transition-colors"
               >
-                {provider === "Gemini" ? "Google AI Studio (Khuyên dùng)" : "OpenAI Platform"}
+                Google AI Studio
               </a>
               . Key chỉ được lưu an toàn trong trình duyệt của bạn.
             </p>

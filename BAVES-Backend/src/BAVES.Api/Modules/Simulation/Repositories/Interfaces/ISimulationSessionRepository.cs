@@ -20,6 +20,15 @@ public interface ISimulationSessionRepository
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Giống GetSessionWithAgentsAsync nhưng tracked (không AsNoTracking)
+    /// để Complete / Abandon / Reopen cập nhật Status qua SaveChanges.
+    /// </summary>
+    Task<SimulationSession?> GetSessionWithAgentsTrackedAsync(
+        int learnerId,
+        int sessionId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// L?y session theo Id, KH�NG ki?m tra quy?n s? h?u.
     /// Ch? d�ng cho lu?ng Instructor/Admin d� du?c authorize b?ng policy ri�ng.
     /// </summary>
@@ -57,6 +66,15 @@ public interface ISimulationSessionRepository
     /// Tr? v? 1 n?u learner chua c� l?n th? n�o.
     /// </summary>
     Task<int> GetNextAttemptNoAsync(
+        int learnerId,
+        int scenarioVersionId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Phiên chưa kết thúc (Active / Submitted) của learner trên một scenario version,
+    /// mới nhất trước. Dùng để tái sử dụng thay vì tạo phiên trùng.
+    /// </summary>
+    Task<IReadOnlyList<SimulationSession>> GetOpenSessionsForLearnerAsync(
         int learnerId,
         int scenarioVersionId,
         CancellationToken cancellationToken = default);

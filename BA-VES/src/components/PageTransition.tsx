@@ -7,7 +7,12 @@ interface PageTransitionProps {
 
 export function PageTransition({ route, children }: PageTransitionProps) {
   useEffect(() => {
-    window.scrollTo(0, 0);
+    const main = document.getElementById("app-main-scroll");
+    if (main) {
+      main.scrollTo(0, 0);
+    } else {
+      window.scrollTo(0, 0);
+    }
   }, [route]);
 
   return (

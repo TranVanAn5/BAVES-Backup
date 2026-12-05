@@ -367,16 +367,16 @@ END;
 
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId AND [Code] = N'COMPLETENESS')
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
-    VALUES (@RubricId, @BabokTaskId, N'COMPLETENESS', N'Tính đầy đủ deliverable Beginner', N'Có BAP ngắn, stakeholder map 3 bên, interview notes, checklist as-is/to-be, 3 user stories + AC.', 1.0, 100.0, 1, 1);
+    VALUES (@RubricId, @BabokTaskId, N'COMPLETENESS', N'Tính đầy đủ deliverable Beginner', N'Có BAP ngắn, stakeholder map 3 bên, interview notes, checklist as-is/to-be, 3 user stories + AC.', 0.25, 100.0, 1, 1);
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId AND [Code] = N'STAKEHOLDER')
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
-    VALUES (@RubricId, @BabokTaskId, N'STAKEHOLDER', N'Rõ ràng stakeholder (Stakeholder clarity)', N'Phân biệt đúng vai trò Mai (duyệt/gửi), Tuấn (đề xuất), Hà (chi phí/đối chiếu) và xung đột ưu tiên.', 1.0, 100.0, 2, 1);
+    VALUES (@RubricId, @BabokTaskId, N'STAKEHOLDER', N'Rõ ràng stakeholder (Stakeholder clarity)', N'Phân biệt đúng vai trò Mai (duyệt/gửi), Tuấn (đề xuất), Hà (chi phí/đối chiếu) và xung đột ưu tiên.', 0.25, 100.0, 2, 1);
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId AND [Code] = N'ELICITATION')
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
-    VALUES (@RubricId, @BabokTaskId, N'ELICITATION', N'Chất lượng elicitation', N'Notes tách facts/assumptions; khơi gợi được đặt trùng / giấy dán / Excel nếu đã hỏi đúng.', 1.0, 100.0, 3, 1);
+    VALUES (@RubricId, @BabokTaskId, N'ELICITATION', N'Chất lượng elicitation', N'Notes tách facts/assumptions; khơi gợi được đặt trùng / giấy dán / Excel nếu đã hỏi đúng.', 0.25, 100.0, 3, 1);
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId AND [Code] = N'CHECKLIST')
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
-    VALUES (@RubricId, @BabokTaskId, N'CHECKLIST', N'As-is / to-be checklist', N'Checklist nhu cầu tuần và bảng đề xuất–duyệt–gửi khớp BR-CAFE-*; khả thi trong phạm vi Beginner.', 1.0, 100.0, 4, 1);
+    VALUES (@RubricId, @BabokTaskId, N'CHECKLIST', N'As-is / to-be checklist', N'Checklist nhu cầu tuần và bảng đề xuất–duyệt–gửi khớp BR-CAFE-*; khả thi trong phạm vi Beginner.', 0.25, 100.0, 4, 1);
 IF NOT EXISTS (SELECT 1 FROM [assessment].[RubricCriteria] WHERE [RubricId] = @RubricId AND [Code] = N'USERSTORIES')
     INSERT INTO [assessment].[RubricCriteria] ([RubricId], [BabokTaskId], [Code], [Name], [Description], [Weight], [MaxScore], [DisplayOrder], [IsRequired])
     VALUES (@RubricId, @BabokTaskId, N'USERSTORIES', N'User stories + AC cơ bản', N'3 US có AC kiểm thử được; phản ánh nhẹ E1 nếu được kích hoạt; không vượt out-of-scope.', 1.0, 100.0, 5, 1);

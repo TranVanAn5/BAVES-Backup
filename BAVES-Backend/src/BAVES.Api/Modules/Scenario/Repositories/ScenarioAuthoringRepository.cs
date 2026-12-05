@@ -22,6 +22,29 @@ public sealed class ScenarioAuthoringRepository(
         contentDb.Applications
             .AnyAsync(a => a.Id == applicationId, cancellationToken);
 
+    public async Task<IReadOnlyDictionary<int, (string ApplicationName, string IndustryName)>> GetApplicationScopeMapAsync(
+        IEnumerable<int> applicationIds,
+        CancellationToken cancellationToken = default
+    )
+    {
+        var ids = applicationIds.Distinct().ToList();
+        if (ids.Count == 0)
+        {
+            return new Dictionary<int, (string, string)>();
+        }
+
+        var rows = await contentDb.Applications
+            .AsNoTracking()
+            .Include(a => a.Industry)
+            .Where(a => ids.Contains(a.Id))
+            .Select(a => new { a.Id, a.Name, IndustryName = a.Industry.Name })
+            .ToListAsync(cancellationToken);
+
+        return rows.ToDictionary(
+            x => x.Id,
+            x => (x.Name, x.IndustryName));
+    }
+
     public Task<bool> ScenarioCodeExistsAsync(
         string code,
         CancellationToken cancellationToken = default

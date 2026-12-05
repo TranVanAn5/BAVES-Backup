@@ -79,6 +79,11 @@ public interface IArtifactRepository
         int versionId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>Bản đóng băng mới nhất của mỗi artifact trong phiên (để AI chấm tổng hợp).</summary>
+    Task<IReadOnlyList<ArtifactVersion>> GetLatestVersionsBySessionAsync(
+        int sessionId,
+        CancellationToken cancellationToken = default);
+
     Task<ArtifactVersionDto> CreateVersionAsync(
         ArtifactVersion version,
         CancellationToken cancellationToken = default);
@@ -94,6 +99,10 @@ public interface IArtifactRepository
 
     Task<SubmissionDto?> GetSubmissionDtoByIdAsync(
         int submissionId,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<SubmissionDto>> GetSubmissionDtosByIdsAsync(
+        IReadOnlyCollection<int> submissionIds,
         CancellationToken cancellationToken = default);
 
     Task<int> GetNextSubmissionAttemptNoAsync(

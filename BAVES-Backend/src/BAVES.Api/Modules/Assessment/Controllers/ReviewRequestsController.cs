@@ -147,23 +147,37 @@ public sealed class ReviewRequestsController(IAssessmentService assessmentServic
         CancellationToken cancellationToken)
     {
         var reviewerId = GetUserIdOrThrow();
+        var role = GetUserRole();
 
-        var success = await assessmentService.AcceptReviewRequestAsync(
-            reviewerId,
-            id,
-            cancellationToken);
-
-        if (!success)
+        try
         {
-            return Conflict(new ProblemDetails
+            var success = await assessmentService.AcceptReviewRequestAsync(
+                reviewerId,
+                id,
+                cancellationToken,
+                role);
+
+            if (!success)
             {
-                Status = StatusCodes.Status409Conflict,
-                Title = "Accept Failed",
-                Detail = "Yêu cầu đánh giá không tồn tại hoặc đã được chuyên gia khác tiếp nhận."
+                return Conflict(new ProblemDetails
+                {
+                    Status = StatusCodes.Status409Conflict,
+                    Title = "Accept Failed",
+                    Detail = "Yêu cầu đánh giá không tồn tại hoặc đã được chuyên gia khác tiếp nhận."
+                });
+            }
+
+            return Ok(new { message = "Tiếp nhận yêu cầu đánh giá thành công." });
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new ProblemDetails
+            {
+                Status = StatusCodes.Status403Forbidden,
+                Title = "Forbidden",
+                Detail = ex.Message
             });
         }
-
-        return Ok(new { message = "Tiếp nhận yêu cầu đánh giá thành công." });
     }
 
     /// <summary>

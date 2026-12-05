@@ -1,5 +1,6 @@
-import { useState, useEffect } from "react";
+﻿import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
+import { systemConfirm } from "../../../utils/systemConfirm";
 import {
   Award,
   Plus,
@@ -21,21 +22,16 @@ import {
   RubricCriterionInputPayload,
   BabokTaskDto,
 } from "../../../services/assessmentService";
+import {
+  evenIntegerPercents,
+  formatDisplayPercent,
+  sumWeightPercent,
+  weightToPercent,
+  weightsToDisplayPercents,
+} from "../../../utils/rubricWeight";
 
 interface AuthoringRubricsManagerProps {
   scenarioVersionId?: number;
-}
-
-/** API/DB lưu weight thang 0..1; form UI dùng phần trăm 0..100. */
-function weightToPercent(weight: number): number {
-  const w = Number(weight) || 0;
-  if (w <= 1.5) return Math.round(w * 1000) / 10;
-  return Math.round(w * 10) / 10;
-}
-
-function formatWeightLabel(weight: number): string {
-  const pct = weightToPercent(weight);
-  return Number.isInteger(pct) ? `${pct}%` : `${pct}%`;
 }
 
 export function AuthoringRubricsManager({ scenarioVersionId }: AuthoringRubricsManagerProps) {
@@ -100,7 +96,7 @@ export function AuthoringRubricsManager({ scenarioVersionId }: AuthoringRubricsM
 
   const handleOpenCreateModal = () => {
     if (!scenarioVersionId) {
-      alert("Chưa có versionId của kịch bản. Hãy tạo/lưu kịch bản trước.");
+      showToast("Chưa có versionId của kịch bản. Hãy tạo/lưu kịch bản trước.");
       return;
     }
     setModalMode("create");
@@ -160,13 +156,14 @@ export function AuthoringRubricsManager({ scenarioVersionId }: AuthoringRubricsM
     setEditingRubricId(rubric.id);
     setRubricName(rubric.name);
     setRubricDesc(rubric.description || "");
+    const pcts = weightsToDisplayPercents(rubric.criteria.map((c) => c.weight));
     setCriteriaList(
-      rubric.criteria.map((c) => ({
+      rubric.criteria.map((c, i) => ({
         babokTaskId: c.babokTaskId || defaultBabokTaskId,
         code: c.code,
         name: c.name,
         description: c.description,
-        weight: weightToPercent(c.weight),
+        weight: pcts[i] ?? weightToPercent(c.weight),
         maxScore: c.maxScore,
         evidenceGuidance: c.evidenceGuidance || "",
         displayOrder: c.displayOrder,
@@ -175,26 +172,33 @@ export function AuthoringRubricsManager({ scenarioVersionId }: AuthoringRubricsM
     );
   };
 
+  const redistributeEvenWeights = (list: RubricCriterionInputPayload[]) => {
+    const parts = evenIntegerPercents(list.length);
+    return list.map((c, i) => ({ ...c, weight: parts[i] ?? 0, displayOrder: i + 1 }));
+  };
+
   const handleAddCriterion = () => {
     const nextIdx = criteriaList.length + 1;
-    setCriteriaList([
-      ...criteriaList,
-      {
-        babokTaskId: defaultBabokTaskId,
-        code: `CRIT-${String(nextIdx).padStart(2, "0")}`,
-        name: `Tiêu chí đánh giá #${nextIdx}`,
-        description: "Mô tả tiêu chuẩn năng lực cần đạt",
-        weight: 0,
-        maxScore: 100,
-        evidenceGuidance: "Chỉ dẫn trích xuất bằng chứng",
-        displayOrder: nextIdx,
-        isRequired: true,
-      },
-    ]);
+    setCriteriaList(
+      redistributeEvenWeights([
+        ...criteriaList,
+        {
+          babokTaskId: defaultBabokTaskId,
+          code: `CRIT-${String(nextIdx).padStart(2, "0")}`,
+          name: `Tiêu chí đánh giá #${nextIdx}`,
+          description: "Mô tả tiêu chuẩn năng lực cần đạt",
+          weight: 0,
+          maxScore: 100,
+          evidenceGuidance: "Chỉ dẫn trích xuất bằng chứng",
+          displayOrder: nextIdx,
+          isRequired: true,
+        },
+      ])
+    );
   };
 
   const handleRemoveCriterion = (idx: number) => {
-    setCriteriaList(criteriaList.filter((_, i) => i !== idx));
+    setCriteriaList(redistributeEvenWeights(criteriaList.filter((_, i) => i !== idx)));
   };
 
   const handleCriterionChange = (
@@ -205,25 +209,25 @@ export function AuthoringRubricsManager({ scenarioVersionId }: AuthoringRubricsM
     setCriteriaList(criteriaList.map((item, i) => (i === idx ? { ...item, [field]: value } : item)));
   };
 
-  const totalWeight = criteriaList.reduce((acc, c) => acc + (Number(c.weight) || 0), 0);
-  const weightOk = Math.abs(totalWeight - 100) <= 0.1;
+  const totalWeight = criteriaList.reduce((acc, c) => acc + Math.round(Number(c.weight) || 0), 0);
+  const weightOk = totalWeight === 100;
 
   const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!scenarioVersionId) {
-      alert("Thiếu scenarioVersionId.");
+      showToast("Thiếu scenarioVersionId.");
       return;
     }
     if (!rubricName.trim()) {
-      alert("Vui lòng nhập tên bộ tiêu chí Rubric.");
+      showToast("Vui lòng nhập tên bộ tiêu chí Rubric.");
       return;
     }
     if (criteriaList.length === 0) {
-      alert("Vui lòng tạo ít nhất 1 tiêu chí.");
+      showToast("Vui lòng tạo ít nhất 1 tiêu chí.");
       return;
     }
     if (!weightOk) {
-      alert(`Tổng trọng số phải bằng 100%. Hiện tại: ${totalWeight}%.`);
+      showToast(`Tổng trọng số phải bằng 100%. Hiện tại: ${totalWeight}%.`);
       return;
     }
 
@@ -251,7 +255,7 @@ export function AuthoringRubricsManager({ scenarioVersionId }: AuthoringRubricsM
       setModalMode(null);
       await fetchRubrics(scenarioVersionId);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Không lưu được Rubric lên máy chủ.");
+      showToast(err instanceof Error ? err.message : "Không lưu được Rubric lên máy chủ.");
     } finally {
       setSubmitting(false);
     }
@@ -259,9 +263,10 @@ export function AuthoringRubricsManager({ scenarioVersionId }: AuthoringRubricsM
 
   const handlePublishRubric = async (rubricId: number) => {
     if (
-      !window.confirm(
-        "Bạn có chắc muốn phát hành bộ Rubric này? Sau khi phát hành sẽ không thể chỉnh sửa tiêu chí."
-      )
+      !(await systemConfirm(
+        "Bạn có chắc muốn phát hành bộ Rubric này? Sau khi phát hành sẽ không thể chỉnh sửa tiêu chí.",
+        { title: "Phát hành Rubric", confirmLabel: "Phát hành", tone: "warning" }
+      ))
     ) {
       return;
     }
@@ -270,7 +275,7 @@ export function AuthoringRubricsManager({ scenarioVersionId }: AuthoringRubricsM
       showToast(`Đã phát hành Rubric #${rubricId}.`);
       if (scenarioVersionId) await fetchRubrics(scenarioVersionId);
     } catch (err) {
-      alert(err instanceof Error ? err.message : "Không phát hành được Rubric.");
+      showToast(err instanceof Error ? err.message : "Không phát hành được Rubric.");
     }
   };
 
@@ -324,7 +329,9 @@ export function AuthoringRubricsManager({ scenarioVersionId }: AuthoringRubricsM
         <div className="space-y-6">
           {rubrics.map((rubric) => {
             const isDraft = rubric.status === "Draft" || rubric.status === 0;
-            const sumPct = rubric.criteria.reduce((acc, c) => acc + weightToPercent(c.weight), 0);
+            const weights = rubric.criteria.map((c) => c.weight);
+            const displayPcts = weightsToDisplayPercents(weights);
+            const sumPct = sumWeightPercent(weights);
             return (
               <Card key={rubric.id} className="overflow-hidden border-[#d9e4ec]">
                 <div className="border-b border-[#e2e9ef] bg-[#f8fafc] p-5">
@@ -345,7 +352,7 @@ export function AuthoringRubricsManager({ scenarioVersionId }: AuthoringRubricsM
                               : "text-xs font-semibold text-[#a03d3d]"
                           }
                         >
-                          Tổng trọng số {Math.round(sumPct * 10) / 10}%
+                          Tổng trọng số {sumPct}%
                         </span>
                       </div>
                       <h4 className="mt-1 text-base font-bold text-[#132d49]">{rubric.name}</h4>
@@ -402,7 +409,9 @@ export function AuthoringRubricsManager({ scenarioVersionId }: AuthoringRubricsM
                           <div className="flex items-center gap-3 text-xs">
                             <span className="font-semibold text-[#667d93]">
                               Trọng số:{" "}
-                              <strong className="text-[#132d49]">{formatWeightLabel(crit.weight)}</strong>
+                              <strong className="text-[#132d49]">
+                                {formatDisplayPercent(displayPcts[idx] ?? weightToPercent(crit.weight))}
+                              </strong>
                             </span>
                             <span className="font-semibold text-[#667d93]">
                               Thang điểm: <strong className="text-[#132d49]">{crit.maxScore}đ</strong>
@@ -471,26 +480,39 @@ export function AuthoringRubricsManager({ scenarioVersionId }: AuthoringRubricsM
                   </div>
 
                   <div className="border-t border-[#e2e9ef] pt-4">
-                    <div className="mb-3 flex items-center justify-between gap-3">
+                    <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <h4 className="font-bold text-[#132d49]">Tiêu chí ({criteriaList.length})</h4>
                         <p className="text-[11px] text-[#667d93]">
                           Tổng trọng số:{" "}
                           <strong className={weightOk ? "text-[#2d7b60]" : "text-[#a03d3d]"}>
-                            {Math.round(totalWeight * 10) / 10}%
+                            {Math.round(totalWeight)}%
                             {!weightOk && " (cần = 100%)"}
                           </strong>
+                          <span className="text-[#667d93]"> · chỉ số nguyên, chia đều</span>
                         </p>
                       </div>
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="sm"
-                        onClick={handleAddCriterion}
-                        className="gap-1 text-xs"
-                      >
-                        <Plus size={14} /> Thêm tiêu chí
-                      </Button>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => setCriteriaList(redistributeEvenWeights(criteriaList))}
+                          className="gap-1 text-xs"
+                          disabled={criteriaList.length === 0}
+                        >
+                          <Layers size={14} /> Chia đều
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={handleAddCriterion}
+                          className="gap-1 text-xs"
+                        >
+                          <Plus size={14} /> Thêm tiêu chí
+                        </Button>
+                      </div>
                     </div>
 
                     <div className="space-y-3">
@@ -544,10 +566,14 @@ export function AuthoringRubricsManager({ scenarioVersionId }: AuthoringRubricsM
                                 type="number"
                                 min={0}
                                 max={100}
-                                step={0.1}
-                                value={crit.weight}
+                                step={1}
+                                value={Math.round(Number(crit.weight) || 0)}
                                 onChange={(e) =>
-                                  handleCriterionChange(idx, "weight", Number(e.target.value))
+                                  handleCriterionChange(
+                                    idx,
+                                    "weight",
+                                    Math.round(Number(e.target.value) || 0)
+                                  )
                                 }
                                 className="w-full rounded-lg border border-[#d9e4ec] bg-white p-2 text-xs"
                               />

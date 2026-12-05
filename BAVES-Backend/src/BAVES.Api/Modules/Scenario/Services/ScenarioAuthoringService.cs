@@ -6,7 +6,6 @@ using BAVES.Api.Modules.Scenario.Models.Enums;
 using BAVES.Api.Modules.Scenario.Models.Requests;
 using BAVES.Api.Modules.Scenario.Repositories.Interfaces;
 using BAVES.Api.Modules.Scenario.Services.Interfaces;
-using BAVES.Api.Modules.Training.Services.Interfaces;
 using BAVES.Api.Shared.Exceptions;
 using Microsoft.EntityFrameworkCore;
 using ScenarioEntity = BAVES.Api.Modules.Scenario.Models.Entities.Scenario;
@@ -16,7 +15,6 @@ namespace BAVES.Api.Modules.Scenario.Services;
 public sealed class ScenarioAuthoringService(
     IScenarioAuthoringRepository repository,
     ScenarioDbContext scenarioDb,
-    IAssignmentService assignmentService,
     IUserService userService
 ) : IScenarioAuthoringService
 {
@@ -908,7 +906,7 @@ public sealed class ScenarioAuthoringService(
             .OrderBy(v => v.SubmittedForReviewAt)
             .ToListAsync(cancellationToken);
 
-        return versions.Select(ToQueueItem).ToList();
+        return await MapQueueItemsAsync(versions, cancellationToken);
     }
 
     public async Task<IReadOnlyList<ScenarioReviewQueueItemDto>> ListReviewedByMeAsync(
@@ -935,7 +933,7 @@ public sealed class ScenarioAuthoringService(
             .OrderByDescending(v => v.ReviewedAt ?? v.CreatedAt)
             .ToListAsync(cancellationToken);
 
-        return versions.Select(ToQueueItem).ToList();
+        return await MapQueueItemsAsync(versions, cancellationToken);
     }
 
     public async Task<IReadOnlyList<ScenarioReviewQueueItemDto>> ListMyVersionsAsync(
@@ -968,36 +966,40 @@ public sealed class ScenarioAuthoringService(
             .Select(g => new { VersionId = g.Key, Count = g.Count() })
             .ToDictionaryAsync(x => x.VersionId, x => x.Count, cancellationToken);
 
+        var scopeMap = await repository.GetApplicationScopeMapAsync(
+            versions.Select(v => v.Scenario.ApplicationId),
+            cancellationToken);
+
         return versions.Select(v =>
         {
             knowledgeCounts.TryGetValue(v.Id, out var knowledgeCount);
-            return new ScenarioReviewQueueItemDto(
-                v.Id,
-                v.ScenarioId,
-                v.Scenario.Code,
-                v.Scenario.Title,
-                v.Scenario.Description,
-                v.VersionNo,
-                v.Status.ToString(),
-                v.Summary,
-                v.BusinessContext,
-                v.BusinessProblem,
-                v.BusinessObjectives,
-                v.BARole,
-                v.Assignment,
-                v.InScope,
-                v.OutOfScope,
-                v.KnownConstraints,
-                v.StakeholderPersonas.Count,
-                knowledgeCount,
-                v.BusinessRules.Count,
-                v.ScenarioEvents.Count,
-                v.Scenario.CreatedByUserId,
-                v.SubmittedForReviewAt,
-                v.ReviewComment,
-                v.ReviewedAt,
-                v.ReviewedByUserId
-            );
+            scopeMap.TryGetValue(v.Scenario.ApplicationId, out var scope);
+            return ToQueueItem(v, knowledgeCount, scope.ApplicationName, scope.IndustryName);
+        }).ToList();
+    }
+
+    private async Task<IReadOnlyList<ScenarioReviewQueueItemDto>> MapQueueItemsAsync(
+        IReadOnlyList<ScenarioVersion> versions,
+        CancellationToken cancellationToken
+    )
+    {
+        if (versions.Count == 0)
+        {
+            return [];
+        }
+
+        var scopeMap = await repository.GetApplicationScopeMapAsync(
+            versions.Select(v => v.Scenario.ApplicationId),
+            cancellationToken);
+
+        return versions.Select(v =>
+        {
+            scopeMap.TryGetValue(v.Scenario.ApplicationId, out var scope);
+            return ToQueueItem(
+                v,
+                knowledgeCount: v.KnowledgeItems.Count,
+                applicationName: scope.ApplicationName,
+                industryName: scope.IndustryName);
         }).ToList();
     }
 
@@ -1064,7 +1066,12 @@ public sealed class ScenarioAuthoringService(
             version.ReviewedByUserId
         );
 
-    private static ScenarioReviewQueueItemDto ToQueueItem(ScenarioVersion version) =>
+    private static ScenarioReviewQueueItemDto ToQueueItem(
+        ScenarioVersion version,
+        int? knowledgeCount = null,
+        string? applicationName = null,
+        string? industryName = null
+    ) =>
         new(
             version.Id,
             version.ScenarioId,
@@ -1083,14 +1090,17 @@ public sealed class ScenarioAuthoringService(
             version.OutOfScope,
             version.KnownConstraints,
             version.StakeholderPersonas.Count,
-            version.KnowledgeItems.Count,
+            knowledgeCount ?? version.KnowledgeItems.Count,
             version.BusinessRules.Count,
             version.ScenarioEvents.Count,
             version.Scenario.CreatedByUserId,
             version.SubmittedForReviewAt,
             version.ReviewComment,
             version.ReviewedAt,
-            version.ReviewedByUserId
+            version.ReviewedByUserId,
+            version.Scenario.ApplicationId,
+            applicationName,
+            industryName
         );
 
     public async Task<ScenarioContextDto> GetContextAsync(
@@ -1112,29 +1122,13 @@ public sealed class ScenarioAuthoringService(
         }
 
         // 2. Phân quyền xem context:
-        //    Admin / Expert: draft phục vụ duyệt; Admin xem mọi published (view-only).
-        //    Instructor owner: scenario mình tạo.
-        //    Learner: published + (IsFreeAccess HOẶC đã được giao bài cho lớp/cá nhân).
+        //    Bản nháp: Admin, Expert, hoặc người tạo.
+        //    Bản đã published: ai đã đăng nhập cũng đọc được phần đề bài để quyết định mua.
+        //    Bắt đầu mô phỏng không đi qua endpoint này.
         var isAdmin = ScenarioReviewRoles.IsAdmin(userRoles);
         var isExpert = ScenarioReviewRoles.IsExpert(userRoles);
         var isOwner = version.Scenario.CreatedByUserId == userId;
-        var canView = false;
-
-        if (!version.IsPublished)
-        {
-            canView = isAdmin || isExpert || isOwner;
-        }
-        else if (isAdmin || isExpert || isOwner || version.IsFreeAccess)
-        {
-            canView = true;
-        }
-        else
-        {
-            canView = await assignmentService.IsLearnerAssignedToScenarioVersionAsync(
-                userId,
-                versionId,
-                cancellationToken);
-        }
+        var canView = version.IsPublished || isAdmin || isExpert || isOwner;
 
         if (!canView)
         {

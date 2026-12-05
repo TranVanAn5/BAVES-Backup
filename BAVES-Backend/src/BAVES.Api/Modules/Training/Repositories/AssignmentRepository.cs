@@ -104,9 +104,13 @@ public sealed class AssignmentRepository(TrainingDbContext db) : IAssignmentRepo
         int learnerId,
         CancellationToken cancellationToken = default)
     {
+        // Chỉ thành viên đã được duyệt (Active/Completed) mới thấy bài giao lớp.
+        // Pending (mới xin vào) chưa được làm bài tập.
         var activeCohortIds = await db.CohortMembers
             .AsNoTracking()
-            .Where(m => m.LearnerId == learnerId && m.Status != CohortMemberStatus.Removed)
+            .Where(m =>
+                m.LearnerId == learnerId &&
+                (m.Status == CohortMemberStatus.Active || m.Status == CohortMemberStatus.Completed))
             .Select(m => m.CohortId)
             .ToListAsync(cancellationToken);
 
@@ -151,7 +155,9 @@ public sealed class AssignmentRepository(TrainingDbContext db) : IAssignmentRepo
                 (a.LearnerId == learnerId ||
                  (a.CohortId.HasValue &&
                   a.Cohort!.CohortMembers.Any(m =>
-                      m.LearnerId == learnerId && m.Status != CohortMemberStatus.Removed))),
+                      m.LearnerId == learnerId &&
+                      (m.Status == CohortMemberStatus.Active ||
+                       m.Status == CohortMemberStatus.Completed)))),
                 cancellationToken);
     }
 
@@ -161,7 +167,9 @@ public sealed class AssignmentRepository(TrainingDbContext db) : IAssignmentRepo
     {
         var activeCohortIds = await db.CohortMembers
             .AsNoTracking()
-            .Where(m => m.LearnerId == learnerId && m.Status != CohortMemberStatus.Removed)
+            .Where(m =>
+                m.LearnerId == learnerId &&
+                (m.Status == CohortMemberStatus.Active || m.Status == CohortMemberStatus.Completed))
             .Select(m => m.CohortId)
             .ToListAsync(cancellationToken);
 
@@ -184,7 +192,9 @@ public sealed class AssignmentRepository(TrainingDbContext db) : IAssignmentRepo
     {
         var activeCohortIds = await db.CohortMembers
             .AsNoTracking()
-            .Where(m => m.LearnerId == learnerId && m.Status != CohortMemberStatus.Removed)
+            .Where(m =>
+                m.LearnerId == learnerId &&
+                (m.Status == CohortMemberStatus.Active || m.Status == CohortMemberStatus.Completed))
             .Select(m => m.CohortId)
             .ToListAsync(cancellationToken);
 

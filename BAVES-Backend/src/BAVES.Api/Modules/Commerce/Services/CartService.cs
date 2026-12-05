@@ -168,6 +168,7 @@ public sealed class CartService(
 
         var returnUrl = request.ReturnUrl ?? "http://localhost:5173/#/payment";
         var cancelUrl = request.CancelUrl ?? "http://localhost:5173/#/payment";
+        PaymentLinkResult? link = null;
 
         if (total == 0)
         {
@@ -188,9 +189,13 @@ public sealed class CartService(
         {
             await orders.AddAsync(order, ct);
             await orders.SaveChangesAsync(ct);
-            var link = await payments.CreatePaymentLinkAsync(order, returnUrl, cancelUrl, ct);
+            link = await payments.CreatePaymentLinkAsync(order, returnUrl, cancelUrl, ct);
             order.CheckoutUrl = link.CheckoutUrl;
             order.QrCode = link.QrCode;
+            order.PaymentBankBin = link.BankBin;
+            order.PaymentAccountNumber = link.AccountNumber;
+            order.PaymentAccountName = link.AccountName;
+            order.PaymentDescription = link.TransferDescription;
             await orders.UpdateAsync(order, ct);
             await orders.SaveChangesAsync(ct);
         }
@@ -200,7 +205,8 @@ public sealed class CartService(
         await carts.SaveChangesAsync(ct);
 
         var saved = await orders.GetByOrderCodeAsync(orderCode, ct) ?? order;
-        return OrderService.MapOrderDto(saved);
+        var dto = OrderService.MapOrderDto(saved);
+        return total == 0 ? dto : OrderService.WithPaymentLink(dto, link!);
     }
 
     private static void ValidateTargetScope(Plan plan, int? targetScopeId)

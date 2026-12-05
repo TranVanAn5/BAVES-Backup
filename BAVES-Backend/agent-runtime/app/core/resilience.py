@@ -40,7 +40,8 @@ def classify_ai_error(exc: Exception) -> Tuple[str, str]:
         return "RateLimited", f"API Key đã hết hạn mức (Quota/Token) hoặc vượt giới hạn gọi mỗi phút. Vui lòng đổi API Key mới trong Settings để tiếp tục từ điểm dừng: {raw_msg}"
 
     if any(k in lower_msg for k in [
-        "timeout", "timed out", "deadline exceeded", "readtimeout", "connecttimeout"
+        "timeout", "timed out", "deadline exceeded", "deadline_exceeded",
+        "readtimeout", "connecttimeout", "504"
     ]):
         return "Timeout", f"Kết nối tới nhà cung cấp AI bị quá thời gian chờ (Timeout). Vui lòng bấm thử lại: {raw_msg}"
 

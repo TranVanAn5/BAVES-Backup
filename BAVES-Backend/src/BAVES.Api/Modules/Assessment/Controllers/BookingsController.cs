@@ -6,6 +6,7 @@ using BAVES.Api.Shared.Authorization;
 using BAVES.Api.Shared.Pagination;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Hosting;
 
 namespace BAVES.Api.Modules.Assessment.Controllers;
 
@@ -40,10 +41,23 @@ public class BookingsController : ControllerBase
             var result = await _bookingService.CreateBookingAsync(userId.Value, request, ct);
             return Ok(result);
         }
-        catch (Exception ex)
+        catch (KeyNotFoundException ex)
         {
-            return BadRequest(new { message = ex.Message });
+            return NotFound(new { detail = ex.Message, message = ex.Message });
         }
+        catch (UnauthorizedAccessException ex)
+        {
+            return Unauthorized(new { detail = ex.Message, message = ex.Message });
+        }
+        catch (InvalidOperationException ex)
+        {
+            return BadRequest(new { detail = ex.Message, message = ex.Message });
+        }
+        catch (ArgumentException ex)
+        {
+            return BadRequest(new { detail = ex.Message, message = ex.Message });
+        }
+        // Let unexpected errors reach GlobalExceptionHandler (real 500 + detail in Development).
     }
 
     /// <summary>
@@ -154,6 +168,8 @@ public class BookingsController : ControllerBase
 
     /// <summary>
     /// Hủy lịch hẹn trao đổi 1-on-1 và tự động hoàn trả 1 Consultation Credit cho Learner.
+    /// Learner: hủy trước ≥2 giờ, tối đa 1 lần / cuộc hẹn (theo bài nộp).
+    /// Expert: hủy/đổi trước ≥2 giờ, tối đa 1 lần / cuộc hẹn.
     /// </summary>
     [HttpPost("{id:int}/cancel")]
     [ProducesResponseType(typeof(ExpertBookingDto), StatusCodes.Status200OK)]
@@ -170,8 +186,147 @@ public class BookingsController : ControllerBase
         }
         catch (Exception ex)
         {
+            return BadRequest(new { detail = ex.Message, message = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// [Expert] Đổi lịch (≥2 giờ trước, tối đa 1 lần): hủy booking hiện tại, hoàn credit,
+    /// gửi thông báo yêu cầu learner đặt lại slot khác mà expert có thể tham gia.
+    /// </summary>
+    [HttpPost("{id:int}/reschedule")]
+    [Authorize(Policy = Policies.ExpertOrInstructor)]
+    [ProducesResponseType(typeof(ExpertBookingDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> RescheduleByExpert(
+        int id,
+        [FromBody] ExpertRescheduleBookingRequest? body,
+        CancellationToken ct)
+    {
+        var userId = GetCurrentUserId();
+        if (userId == null) return Unauthorized();
+
+        try
+        {
+            var result = await _bookingService.RescheduleByExpertAsync(userId.Value, id, body?.Reason, ct);
+            return Ok(result);
+        }
+        catch (KeyNotFoundException ex)
+        {
+            return NotFound(new { detail = ex.Message, message = ex.Message });
+        }
+        catch (UnauthorizedAccessException ex)
+        {
+            return Unauthorized(new { detail = ex.Message, message = ex.Message });
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { detail = ex.Message, message = ex.Message });
+        }
+    }
+
+    /// <summary>
+    /// [Expert] Đóng buổi trao đổi thủ công khi kết thúc sớm (tối đa 2 giờ; hệ thống cũng tự đóng).
+    /// </summary>
+    [HttpPost("{id:int}/close")]
+    [Authorize(Policy = Policies.ExpertOrInstructor)]
+    [ProducesResponseType(typeof(ExpertBookingDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> CloseSession(
+        int id,
+        [FromBody] UpdateBookingStatusRequest? body,
+        CancellationToken ct)
+    {
+        var userId = GetCurrentUserId();
+        if (userId == null) return Unauthorized();
+
+        try
+        {
+            var result = await _bookingService.CloseSessionAsync(
+                userId.Value,
+                id,
+                body?.ExpertSummaryNote,
+                ct);
+            return Ok(result);
+        }
+        catch (Exception ex)
+        {
             return BadRequest(new { message = ex.Message });
         }
+    }
+
+    /// <summary>Thông tin cửa sổ công bố lịch trống tuần kế tiếp (Chủ Nhật VN).</summary>
+    [HttpGet("availability/next-week")]
+    [Authorize(Policy = Policies.ExpertOrInstructor)]
+    [ProducesResponseType(typeof(NextWeekWindowDto), StatusCodes.Status200OK)]
+    public IActionResult GetNextWeekWindow() => Ok(_bookingService.GetNextWeekPublishWindow());
+
+    /// <summary>[Expert] Công bố các khung lịch trống (mỗi khung ≤ 2 giờ) cho tuần kế tiếp.</summary>
+    [HttpPost("availability")]
+    [Authorize(Policy = Policies.ExpertOrInstructor)]
+    [ProducesResponseType(typeof(List<ExpertAvailabilitySlotDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> PublishAvailability(
+        [FromBody] CreateExpertAvailabilitySlotsRequest request,
+        [FromQuery] bool allowAnyDay = false,
+        CancellationToken ct = default)
+    {
+        var userId = GetCurrentUserId();
+        if (userId == null) return Unauthorized();
+
+        try
+        {
+            // Development / demo: allowAnyDay=true bỏ qua ràng buộc chỉ Chủ Nhật.
+            var envAllow = HttpContext.RequestServices
+                .GetService<IHostEnvironment>()?.IsDevelopment() == true;
+            var result = await _bookingService.PublishAvailabilitySlotsAsync(
+                userId.Value,
+                request,
+                allowAnyDay || envAllow,
+                ct);
+            return Ok(result);
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    /// <summary>[Expert] Xem lịch trống đã công bố của mình.</summary>
+    [HttpGet("availability/me")]
+    [Authorize(Policy = Policies.ExpertOrInstructor)]
+    [ProducesResponseType(typeof(List<ExpertAvailabilitySlotDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetMyAvailability([FromQuery] DateOnly? weekStart, CancellationToken ct)
+    {
+        var userId = GetCurrentUserId();
+        if (userId == null) return Unauthorized();
+        var list = await _bookingService.GetMyAvailabilitySlotsAsync(userId.Value, weekStart, ct);
+        return Ok(list);
+    }
+
+    /// <summary>[Expert] Hủy một khung lịch trống (chưa được đặt).</summary>
+    [HttpPost("availability/{slotId:int}/cancel")]
+    [Authorize(Policy = Policies.ExpertOrInstructor)]
+    public async Task<IActionResult> CancelAvailabilitySlot(int slotId, CancellationToken ct)
+    {
+        var userId = GetCurrentUserId();
+        if (userId == null) return Unauthorized();
+        try
+        {
+            var result = await _bookingService.CancelAvailabilitySlotAsync(userId.Value, slotId, ct);
+            return Ok(result);
+        }
+        catch (Exception ex)
+        {
+            return BadRequest(new { message = ex.Message });
+        }
+    }
+
+    /// <summary>[Learner] Lấy khung trống của chuyên gia đã chấm bài (để đặt lịch).</summary>
+    [HttpGet("availability/expert/{expertId:int}/open")]
+    [ProducesResponseType(typeof(List<ExpertAvailabilitySlotDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetOpenSlotsForExpert(int expertId, CancellationToken ct)
+    {
+        var list = await _bookingService.GetOpenSlotsForExpertAsync(expertId, ct);
+        return Ok(list);
     }
 
     private int? GetCurrentUserId()

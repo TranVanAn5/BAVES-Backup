@@ -1,7 +1,8 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   AlertCircle,
+  Camera,
   CheckCircle2,
   ExternalLink,
   Eye,
@@ -15,7 +16,6 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { Avatar } from "@astryxdesign/core/Avatar";
 import { Badge as AstryxBadge } from "@astryxdesign/core/Badge";
 import { Button as AstryxButton } from "@astryxdesign/core/Button";
 import { EmptyState } from "@astryxdesign/core/EmptyState";
@@ -25,7 +25,7 @@ import { StatusDot } from "@astryxdesign/core/StatusDot";
 import { useApp, type SettingsTab } from "../../contexts/AppContext";
 import { aiService } from "../../services/aiService";
 import type { AiUsageEntry } from "../../services/apiClient";
-import { userService } from "../../services/userService";
+import { resolveAvatarUrl, userService } from "../../services/userService";
 
 const ROLE_LABELS: Record<string, string> = {
   learner: "Học viên",
@@ -40,6 +40,21 @@ const ROLE_LABELS: Record<string, string> = {
   ADMIN: "Quản trị viên",
 };
 
+const STATUS_LABELS: Record<string, string> = {
+  Active: "Đang hoạt động",
+  Suspended: "Tạm khóa",
+  Archived: "Đã lưu trữ",
+};
+
+function ProfileField({ label, value }: { label: string; value: string }) {
+  return (
+    <div className="rounded-xl border border-slate/15 bg-offwhite/50 px-3 py-2.5">
+      <p className="text-[10px] font-bold uppercase tracking-wider text-slate">{label}</p>
+      <p className="mt-1 text-xs font-semibold text-navy break-words">{value || "—"}</p>
+    </div>
+  );
+}
+
 export function SettingsModal() {
   const {
     role,
@@ -51,9 +66,14 @@ export function SettingsModal() {
     setSettingsTab,
   } = useApp();
 
-  // Profile form state
+  // Profile form state — mặc định chỉ xem, sửa sau khi bấm Cập nhật thông tin
+  const [editingProfile, setEditingProfile] = useState(false);
   const [fullName, setFullName] = useState("");
+  const [phoneNumber, setPhoneNumber] = useState("");
   const [avatarUrl, setAvatarUrl] = useState("");
+  const [avatarFile, setAvatarFile] = useState<File | null>(null);
+  const [avatarPreview, setAvatarPreview] = useState<string | null>(null);
+  const avatarInputRef = useRef<HTMLInputElement>(null);
   const [isUpdatingProfile, setIsUpdatingProfile] = useState(false);
   const [profileMessage, setProfileMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
@@ -64,9 +84,10 @@ export function SettingsModal() {
   const [isChangingPassword, setIsChangingPassword] = useState(false);
   const [passwordMessage, setPasswordMessage] = useState<{ type: "success" | "error"; text: string } | null>(null);
 
-  // API Key (BYOK) state
-  const [provider, setProvider] = useState<"OpenAI" | "Gemini">("Gemini");
-  const [model, setModel] = useState("gemini-2.5-flash");
+  // API Key (BYOK) — chỉ Gemini, key miễn phí trên Google AI Studio.
+  const provider = "Gemini" as const;
+  const model = "gemini-3.5-flash-lite";
+  const [aiPanel, setAiPanel] = useState<"key" | "guide">("key");
   const [apiKey, setApiKey] = useState("");
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
@@ -78,41 +99,38 @@ export function SettingsModal() {
   const reloadUsage = () => {
     setUsageLogs(aiService.getUsageLogs());
   };
+  const showByok = role === "learner";
+
+  useEffect(() => {
+    if (!showByok && (settingsTab === "ai" || settingsTab === "usage")) {
+      setSettingsTab("profile");
+    }
+  }, [showByok, settingsTab, setSettingsTab]);
 
   useEffect(() => {
     if (!settingsModalOpen) return;
 
+    setEditingProfile(false);
+    setAvatarFile(null);
+    setAvatarPreview((prev) => {
+      if (prev?.startsWith("blob:")) URL.revokeObjectURL(prev);
+      return null;
+    });
     if (user) {
       setFullName(user.fullName || "");
+      setPhoneNumber(user.phoneNumber || "");
       setAvatarUrl(user.avatarUrl || "");
     }
     setProfileMessage(null);
     setPasswordMessage(null);
 
     const saved = aiService.getSavedConfig();
-    if (saved) {
-      setProvider(saved.provider);
-      let targetModel = saved.model;
-      if (
-        saved.provider === "Gemini" &&
-        (targetModel === "gemini-1.5-pro" ||
-          targetModel === "gemini-1.5-flash" ||
-          targetModel === "gemini-2.0-flash" ||
-          !targetModel)
-      ) {
-        targetModel = "gemini-2.5-flash";
-      }
-      setModel(targetModel);
-      setApiKey(saved.apiKey);
-    } else {
-      setProvider("Gemini");
-      setModel("gemini-2.5-flash");
-      setApiKey("");
-    }
+    setApiKey(saved?.apiKey || "");
+    setAiPanel("key");
     setTestResult(null);
     setShowKey(false);
     reloadUsage();
-  }, [settingsModalOpen, user]);
+  }, [settingsModalOpen]);
 
   useEffect(() => {
     if (settingsModalOpen && settingsTab === "usage") {
@@ -161,21 +179,80 @@ export function SettingsModal() {
     ROLE_LABELS[role] ||
     (user?.roles?.[0] ? ROLE_LABELS[user.roles[0]] || user.roles[0] : "Thành viên");
 
+  const resetProfileForm = () => {
+    setFullName(user?.fullName || "");
+    setPhoneNumber(user?.phoneNumber || "");
+    setAvatarUrl(user?.avatarUrl || "");
+    setAvatarFile(null);
+    setAvatarPreview((prev) => {
+      if (prev?.startsWith("blob:")) URL.revokeObjectURL(prev);
+      return null;
+    });
+    if (avatarInputRef.current) avatarInputRef.current.value = "";
+  };
+
+  const handlePickAvatar = (file: File | null) => {
+    if (!file) return;
+    if (!/^image\/(png|jpeg|jpg|webp|gif)$/i.test(file.type)) {
+      setProfileMessage({ type: "error", text: "Chỉ hỗ trợ ảnh PNG, JPG, WEBP hoặc GIF." });
+      return;
+    }
+    if (file.size > 2_500_000) {
+      setProfileMessage({ type: "error", text: "Ảnh quá lớn. Dung lượng tối đa là 2.5MB." });
+      return;
+    }
+    setProfileMessage(null);
+    setAvatarFile(file);
+    setAvatarPreview((prev) => {
+      if (prev?.startsWith("blob:")) URL.revokeObjectURL(prev);
+      return URL.createObjectURL(file);
+    });
+  };
+
+  const handleRemoveAvatar = () => {
+    setAvatarFile(null);
+    setAvatarUrl("");
+    setAvatarPreview((prev) => {
+      if (prev?.startsWith("blob:")) URL.revokeObjectURL(prev);
+      return null;
+    });
+    if (avatarInputRef.current) avatarInputRef.current.value = "";
+  };
+
   const handleUpdateProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!fullName.trim()) {
-      setProfileMessage({ type: "error", text: "Họ và tên không được để trống." });
+    const name = fullName.trim();
+    if (name.length < 2) {
+      setProfileMessage({ type: "error", text: "Họ và tên phải từ 2 đến 150 ký tự." });
+      return;
+    }
+    const phone = phoneNumber.trim();
+    if (phone && !/^\+?[0-9][0-9\s().-]{7,19}$/.test(phone)) {
+      setProfileMessage({ type: "error", text: "Số điện thoại không hợp lệ." });
       return;
     }
 
     setIsUpdatingProfile(true);
     setProfileMessage(null);
     try {
+      let nextAvatar = avatarUrl.trim() || null;
+      if (avatarFile) {
+        const uploaded = await userService.uploadAvatar(avatarFile);
+        nextAvatar = uploaded.avatarUrl;
+      }
       await userService.updateMe({
-        fullName: fullName.trim(),
-        avatarUrl: avatarUrl.trim() || null,
+        fullName: name,
+        phoneNumber: phone || null,
+        avatarUrl: nextAvatar,
       });
       await refreshUser();
+      setAvatarFile(null);
+      setAvatarPreview((prev) => {
+        if (prev?.startsWith("blob:")) URL.revokeObjectURL(prev);
+        return null;
+      });
+      setAvatarUrl(nextAvatar || "");
+      setEditingProfile(false);
       setProfileMessage({ type: "success", text: "Cập nhật thông tin cá nhân thành công!" });
     } catch (err: any) {
       setProfileMessage({ type: "error", text: err?.message || "Không thể cập nhật thông tin." });
@@ -218,12 +295,6 @@ export function SettingsModal() {
     } finally {
       setIsChangingPassword(false);
     }
-  };
-
-  const handleProviderChange = (p: "OpenAI" | "Gemini") => {
-    setProvider(p);
-    setModel(p === "Gemini" ? "gemini-2.5-flash" : "gpt-4o");
-    setTestResult(null);
   };
 
   const handleTestConnection = async () => {
@@ -296,7 +367,9 @@ export function SettingsModal() {
                 <AstryxBadge variant="neutral" label={currentRoleLabel} />
               </div>
               <p className="text-xs text-slate truncate">
-                Quản lý hồ sơ cá nhân, bảo mật, API Key AI và theo dõi mức sử dụng
+                {showByok
+                  ? "Quản lý hồ sơ cá nhân, bảo mật, API Key AI và theo dõi mức sử dụng"
+                  : "Quản lý hồ sơ cá nhân và bảo mật"}
               </p>
             </div>
           </div>
@@ -321,8 +394,12 @@ export function SettingsModal() {
           >
             <SegmentedControlItem value="profile" label="Hồ sơ cá nhân" icon={<User size={13} />} />
             <SegmentedControlItem value="password" label="Đổi mật khẩu" icon={<Lock size={13} />} />
-            <SegmentedControlItem value="ai" label="Cấu hình API Key" icon={<KeyRound size={13} />} />
-            <SegmentedControlItem value="usage" label="Usage API Key" icon={<Activity size={13} />} />
+            {showByok ? (
+              <SegmentedControlItem value="ai" label="Cấu hình API Key" icon={<KeyRound size={13} />} />
+            ) : null}
+            {showByok ? (
+              <SegmentedControlItem value="usage" label="Usage API Key" icon={<Activity size={13} />} />
+            ) : null}
           </SegmentedControl>
         </div>
 
@@ -330,111 +407,213 @@ export function SettingsModal() {
         <div className="flex-1 overflow-y-auto p-5">
           {/* TAB 1: HỒ SƠ CÁ NHÂN (Mọi role) */}
           {settingsTab === "profile" && (
-            <form onSubmit={handleUpdateProfile} className="space-y-4">
-              <div className="flex items-center gap-3.5 rounded-xl border border-slate/15 bg-offwhite/60 p-3.5">
-                <Avatar
-                  src={avatarUrl || user?.avatarUrl || undefined}
-                  name={fullName || user?.fullName || "BA"}
-                  size="lg"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-sm font-bold text-navy truncate">
-                      {fullName || user?.fullName || "Tài khoản BA-VES"}
-                    </span>
-                    <AstryxBadge variant="info" label={currentRoleLabel} />
-                  </div>
-                  <p className="text-xs text-slate truncate mt-0.5">{user?.email || "—"}</p>
-                  {user?.roles && user.roles.length > 1 && (
-                    <div className="mt-1.5 flex flex-wrap gap-1">
-                      {user.roles.map((r) => (
-                        <AstryxBadge key={r} variant="neutral" label={ROLE_LABELS[r] || r} />
-                      ))}
+            <form
+              onSubmit={(event) => {
+                if (!editingProfile) {
+                  event.preventDefault();
+                  return;
+                }
+                void handleUpdateProfile(event);
+              }}
+              className="space-y-4"
+            >
+              {(() => {
+                const shownName = editingProfile ? fullName : user?.fullName || "";
+                const shownAvatar = avatarPreview || resolveAvatarUrl(editingProfile ? avatarUrl : user?.avatarUrl);
+                const roleLabels = (user?.roles?.length ? user.roles : [role]).map(
+                  (item) => ROLE_LABELS[item] || item
+                );
+                const joinedAt = user?.createdAt
+                  ? new Date(user.createdAt).toLocaleString("vi-VN")
+                  : "—";
+                return (
+                  <>
+                    <div className="flex items-center gap-3.5 rounded-xl border border-slate/15 bg-offwhite/60 p-3.5">
+                      <div className="relative shrink-0">
+                        {shownAvatar ? (
+                          <img
+                            src={shownAvatar}
+                            alt={shownName || "Ảnh đại diện"}
+                            className="h-16 w-16 rounded-2xl object-cover border border-slate/20"
+                          />
+                        ) : (
+                          <span className="grid h-16 w-16 place-items-center rounded-2xl bg-navy font-display text-lg font-bold text-white">
+                            {(() => {
+                              const parts = (shownName || "BA").trim().split(/\s+/).filter(Boolean);
+                              if (parts.length >= 2) return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
+                              return (shownName || "BA").slice(0, 2).toUpperCase();
+                            })()}
+                          </span>
+                        )}
+                        {editingProfile ? (
+                          <button
+                            type="button"
+                            onClick={() => avatarInputRef.current?.click()}
+                            className="absolute -bottom-1 -right-1 grid h-7 w-7 place-items-center rounded-full border border-white bg-navy text-white shadow-sm cursor-pointer"
+                            aria-label="Tải ảnh đại diện"
+                          >
+                            <Camera size={13} />
+                          </button>
+                        ) : null}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="text-sm font-bold text-navy truncate">
+                            {shownName || "Tài khoản BA-VES"}
+                          </span>
+                          <AstryxBadge variant="info" label={currentRoleLabel} />
+                        </div>
+                        <p className="text-xs text-slate truncate mt-0.5">{user?.email || "—"}</p>
+                        {editingProfile ? (
+                          <div className="mt-2 flex flex-wrap items-center gap-2">
+                            <input
+                              ref={avatarInputRef}
+                              type="file"
+                              accept="image/png,image/jpeg,image/webp,image/gif"
+                              className="hidden"
+                              onChange={(e) => handlePickAvatar(e.target.files?.[0] ?? null)}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => avatarInputRef.current?.click()}
+                              className="rounded-lg border border-slate/20 bg-white px-2.5 py-1 text-[11px] font-bold text-navy hover:border-navy cursor-pointer"
+                            >
+                              Tải ảnh từ máy
+                            </button>
+                            {(avatarPreview || avatarUrl) ? (
+                              <button
+                                type="button"
+                                onClick={handleRemoveAvatar}
+                                className="rounded-lg px-2 py-1 text-[11px] font-semibold text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              >
+                                Gỡ ảnh
+                              </button>
+                            ) : null}
+                            <span className="text-[10px] text-slate">PNG, JPG, WEBP, GIF · tối đa 2.5MB</span>
+                          </div>
+                        ) : (
+                          <p className="mt-1 text-[11px] text-slate">Đang ở chế độ xem. Bấm Cập nhật thông tin để sửa.</p>
+                        )}
+                      </div>
                     </div>
-                  )}
-                </div>
-              </div>
 
-              {profileMessage && (
-                <div
-                  className={`flex items-center gap-2 rounded-xl border p-3 text-xs font-semibold ${
-                    profileMessage.type === "success"
-                      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                      : "border-rose-200 bg-rose-50 text-rose-800"
-                  }`}
-                >
-                  {profileMessage.type === "success" ? (
-                    <CheckCircle2 size={15} className="shrink-0" />
-                  ) : (
-                    <AlertCircle size={15} className="shrink-0" />
-                  )}
-                  <span>{profileMessage.text}</span>
-                </div>
-              )}
+                    {profileMessage && (
+                      <div
+                        className={`flex items-center gap-2 rounded-xl border p-3 text-xs font-semibold ${
+                          profileMessage.type === "success"
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                            : "border-rose-200 bg-rose-50 text-rose-800"
+                        }`}
+                      >
+                        {profileMessage.type === "success" ? (
+                          <CheckCircle2 size={15} className="shrink-0" />
+                        ) : (
+                          <AlertCircle size={15} className="shrink-0" />
+                        )}
+                        <span>{profileMessage.text}</span>
+                      </div>
+                    )}
 
-              <div className="grid gap-3.5 sm:grid-cols-2">
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-slate">Email đăng nhập</label>
-                  <input
-                    type="email"
-                    disabled
-                    value={user?.email || "—"}
-                    className="h-9 w-full cursor-not-allowed rounded-xl border border-slate/20 bg-offwhite px-3 text-xs font-semibold text-slate"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-xs font-bold text-slate">Vai trò hiện tại</label>
-                  <input
-                    type="text"
-                    disabled
-                    value={currentRoleLabel}
-                    className="h-9 w-full cursor-not-allowed rounded-xl border border-slate/20 bg-offwhite px-3 text-xs font-semibold text-slate"
-                  />
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-navy">
-                  Họ và tên <span className="text-rose-500">*</span>
-                </label>
-                <input
-                  type="text"
-                  required
-                  value={fullName}
-                  onChange={(e) => setFullName(e.target.value)}
-                  placeholder="Nhập họ và tên..."
-                  className="h-9 w-full rounded-xl border border-slate/20 bg-white px-3 text-xs text-navy outline-none focus:border-navy focus:ring-2 focus:ring-navy/10"
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-bold text-navy">
-                  Đường dẫn ảnh đại diện (Avatar URL)
-                </label>
-                <input
-                  type="url"
-                  value={avatarUrl}
-                  onChange={(e) => setAvatarUrl(e.target.value)}
-                  placeholder="https://example.com/avatar.jpg"
-                  className="h-9 w-full rounded-xl border border-slate/20 bg-white px-3 text-xs text-navy outline-none focus:border-navy focus:ring-2 focus:ring-navy/10"
-                />
-              </div>
+                    {editingProfile ? (
+                      <div className="grid gap-3.5 sm:grid-cols-2">
+                        <div className="sm:col-span-2">
+                          <label className="mb-1 block text-xs font-bold text-navy">
+                            Họ và tên <span className="text-rose-500">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            required
+                            minLength={2}
+                            maxLength={150}
+                            value={fullName}
+                            onChange={(e) => setFullName(e.target.value)}
+                            placeholder="Nhập họ và tên..."
+                            className="h-9 w-full rounded-xl border border-slate/20 bg-white px-3 text-xs text-navy outline-none focus:border-navy focus:ring-2 focus:ring-navy/10"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-xs font-bold text-navy">Số điện thoại</label>
+                          <input
+                            type="tel"
+                            value={phoneNumber}
+                            onChange={(e) => setPhoneNumber(e.target.value)}
+                            placeholder="0901234567"
+                            maxLength={20}
+                            className="h-9 w-full rounded-xl border border-slate/20 bg-white px-3 text-xs text-navy outline-none focus:border-navy focus:ring-2 focus:ring-navy/10"
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1 block text-xs font-bold text-slate">Email đăng nhập</label>
+                          <input
+                            type="email"
+                            disabled
+                            value={user?.email || "—"}
+                            className="h-9 w-full cursor-not-allowed rounded-xl border border-slate/20 bg-offwhite px-3 text-xs font-semibold text-slate"
+                          />
+                        </div>
+                        <ProfileField label="Vai trò" value={roleLabels.join(", ")} />
+                        <ProfileField
+                          label="Trạng thái tài khoản"
+                          value={STATUS_LABELS[user?.status || ""] || user?.status || "—"}
+                        />
+                        <ProfileField label="Ngày tạo tài khoản" value={joinedAt} />
+                      </div>
+                    ) : (
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <ProfileField label="Họ và tên" value={user?.fullName || "—"} />
+                        <ProfileField label="Email đăng nhập" value={user?.email || "—"} />
+                        <ProfileField label="Số điện thoại" value={user?.phoneNumber || "Chưa cập nhật"} />
+                        <ProfileField label="Vai trò" value={roleLabels.join(", ") || "—"} />
+                        <ProfileField
+                          label="Trạng thái tài khoản"
+                          value={STATUS_LABELS[user?.status || ""] || user?.status || "—"}
+                        />
+                        <ProfileField label="Ngày tạo tài khoản" value={joinedAt} />
+                      </div>
+                    )}
+                  </>
+                );
+              })()}
 
               <div className="flex justify-end gap-2 border-t border-slate/10 pt-3">
                 <AstryxButton
                   type="button"
                   variant="secondary"
                   size="sm"
-                  label="Đóng"
-                  onClick={() => setSettingsModalOpen(false)}
-                />
-                <AstryxButton
-                  type="submit"
-                  variant="primary"
-                  size="sm"
-                  label={isUpdatingProfile ? "Đang lưu..." : "Lưu thông tin"}
+                  label={editingProfile ? "Hủy" : "Đóng"}
+                  onClick={() => {
+                    if (editingProfile) {
+                      resetProfileForm();
+                      setEditingProfile(false);
+                      setProfileMessage(null);
+                      return;
+                    }
+                    setSettingsModalOpen(false);
+                  }}
                   isDisabled={isUpdatingProfile}
                 />
+                {editingProfile ? (
+                  <AstryxButton
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    label={isUpdatingProfile ? "Đang lưu..." : "Lưu thông tin"}
+                    isDisabled={isUpdatingProfile}
+                  />
+                ) : (
+                  <AstryxButton
+                    type="button"
+                    variant="primary"
+                    size="sm"
+                    label="Cập nhật thông tin"
+                    onClick={(event) => {
+                      event.preventDefault();
+                      resetProfileForm();
+                      setProfileMessage(null);
+                      setEditingProfile(true);
+                    }}
+                  />
+                )}
               </div>
             </form>
           )}
@@ -526,78 +705,83 @@ export function SettingsModal() {
           {/* TAB 3: CẤU HÌNH API KEY (BYOK) */}
           {settingsTab === "ai" && (
             <div className="space-y-4 text-xs">
-              <div className="flex items-center justify-between rounded-xl border border-slate/15 bg-offwhite/60 px-3.5 py-2.5">
-                <StatusDot
-                  variant={activeKeyMask ? "success" : "neutral"}
-                  label={
-                    activeKeyMask
-                      ? `Đang gắn: ${savedConfig?.provider} (${savedConfig?.model}) · ${activeKeyMask}`
-                      : "Chưa gắn API Key cá nhân"
-                  }
-                />
-                {activeKeyMask && (
-                  <button
-                    type="button"
-                    onClick={() => setSettingsTab("usage")}
-                    className="text-[11px] font-bold text-navy underline hover:text-brass cursor-pointer"
-                  >
-                    Xem Usage →
-                  </button>
-                )}
-              </div>
+              <SegmentedControl
+                label="Mục API Key"
+                layout="fill"
+                size="sm"
+                value={aiPanel}
+                onChange={(val) => setAiPanel(val as "key" | "guide")}
+              >
+                <SegmentedControlItem value="key" label="Nhập key" icon={<KeyRound size={13} />} />
+                <SegmentedControlItem value="guide" label="Hướng dẫn lấy key" icon={<Sparkles size={13} />} />
+              </SegmentedControl>
 
-              <div>
-                <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-navy">
-                  Nhà cung cấp AI (Provider)
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => handleProviderChange("Gemini")}
-                    className={`flex items-center justify-center gap-2 rounded-xl border p-2.5 font-bold transition cursor-pointer ${
-                      provider === "Gemini"
-                        ? "border-navy bg-navy text-white shadow-xs"
-                        : "border-slate/20 bg-offwhite text-slate hover:border-slate/40 hover:text-navy"
-                    }`}
-                  >
-                    <Sparkles size={14} className="text-brass" /> Google Gemini
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleProviderChange("OpenAI")}
-                    className={`flex items-center justify-center gap-2 rounded-xl border p-2.5 font-bold transition cursor-pointer ${
-                      provider === "OpenAI"
-                        ? "border-navy bg-navy text-white shadow-xs"
-                        : "border-slate/20 bg-offwhite text-slate hover:border-slate/40 hover:text-navy"
-                    }`}
-                  >
-                    OpenAI (ChatGPT)
-                  </button>
+              {aiPanel === "guide" ? (
+              <div className="rounded-xl border border-slate/15 bg-offwhite/70 p-3.5">
+                <p className="text-[10px] font-bold uppercase tracking-wider text-navy">
+                  Cách lấy API Key Gemini miễn phí
+                </p>
+                <ol className="mt-2 space-y-2 text-[11px] leading-5 text-slate">
+                  <li>
+                    <span className="font-bold text-navy">1. Mở trang API key.</span> Dùng tài khoản Google cá nhân
+                    (từ 18 tuổi). Tài khoản trường hoặc công ty thường bị chặn nếu quản trị viên chưa bật AI Studio.{" "}
+                    <a
+                      href="https://aistudio.google.com/api-keys"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="font-bold text-navy underline hover:text-brass"
+                    >
+                      aistudio.google.com/api-keys
+                    </a>
+                  </li>
+                  <li>
+                    <span className="font-bold text-navy">2. Chấp nhận điều khoản.</span> Lần đầu đăng nhập, Google
+                    hiện Gemini API Additional Terms. Đọc rồi bấm đồng ý. Sau bước này người mới được tạo sẵn một
+                    project và một key.
+                  </li>
+                  <li>
+                    <span className="font-bold text-navy">3. Lấy key.</span> Nếu đã thấy key trong danh sách, bấm
+                    biểu tượng sao chép. Nếu chưa có, bấm <strong>Create API key</strong>, chọn project mặc định
+                    (hoặc tạo project mới) rồi bấm tạo. Hạn mức miễn phí không cần thẻ tín dụng.
+                  </li>
+                  <li>
+                    <span className="font-bold text-navy">4. Project có sẵn trên Google Cloud.</span> Vào Dashboard
+                    → Projects → <strong>Import projects</strong>, chọn project, rồi quay lại trang API keys để tạo
+                    key. Một số project nhập vào cần xác minh trước khi dùng hạn mức miễn phí.
+                  </li>
+                  <li>
+                    <span className="font-bold text-navy">5. Sao chép đúng chuỗi.</span> Key tạo từ 28/5/2026 là
+                    auth key, thường bắt đầu bằng <strong>AQ.</strong> Key cũ bắt đầu bằng <strong>AIza</strong> vẫn
+                    dùng được. Copy cả chuỗi, không thêm dấu cách.
+                  </li>
+                  <li>
+                    <span className="font-bold text-navy">6. Dán vào BA-VES.</span> Chọn{" "}
+                    <strong>Gemini 3.5 Flash Lite</strong> sẵn có, dán key vào ô Nhập key, rồi bấm{" "}
+                    <strong>Kiểm tra &amp; Lưu</strong>. Key chỉ lưu trên trình duyệt máy này.
+                  </li>
+                </ol>
+                <p className="mt-2 text-[11px] leading-5 text-amber-800">
+                  Nếu nút Create API key báo không đủ quyền, hãy tạo một project Google Cloud mới không thuộc tổ
+                  chức. Hạn mức free tính theo project và reset mỗi ngày; Flash Lite khoảng 500 câu/ngày.
+                </p>
+              </div>
+              ) : (
+              <>
+              <div className="flex items-center gap-2 rounded-xl border border-navy/15 bg-navy px-3 py-2.5 text-white">
+                <Sparkles size={14} className="shrink-0 text-brass" />
+                <div className="min-w-0">
+                  <p className="text-xs font-bold">Google Gemini</p>
+                  <p className="text-[11px] text-white/70">Key miễn phí trên Google AI Studio.</p>
                 </div>
               </div>
 
               <div>
                 <label className="mb-1.5 block text-[10px] font-bold uppercase tracking-wider text-navy">
-                  Mô hình (Model)
+                  Mô hình
                 </label>
-                <select
-                  value={model}
-                  onChange={(e) => setModel(e.target.value)}
-                  className="h-9 w-full rounded-xl border border-slate/20 bg-white px-3 font-medium text-navy outline-none focus:border-navy focus:ring-2 focus:ring-navy/10"
-                >
-                  {provider === "Gemini" ? (
-                    <>
-                      <option value="gemini-2.5-flash">Gemini 2.5 Flash (Nhanh & Ổn định)</option>
-                      <option value="gemini-2.5-pro">Gemini 2.5 Pro (Suy luận sâu)</option>
-                    </>
-                  ) : (
-                    <>
-                      <option value="gpt-4o">GPT-4o (Khuyên dùng)</option>
-                      <option value="gpt-4o-mini">GPT-4o Mini (Tiết kiệm)</option>
-                      <option value="o1-preview">OpenAI o1-preview</option>
-                    </>
-                  )}
-                </select>
+                <p className="flex h-9 items-center rounded-xl border border-slate/15 bg-offwhite px-3 text-xs font-semibold text-navy">
+                  Gemini 3.5 Flash Lite
+                </p>
               </div>
 
               <div>
@@ -609,7 +793,7 @@ export function SettingsModal() {
                     type={showKey ? "text" : "password"}
                     value={apiKey}
                     onChange={(e) => setApiKey(e.target.value)}
-                    placeholder={provider === "Gemini" ? "AIzaSy..." : "sk-..."}
+                    placeholder="AQ.... hoặc AIza..."
                     className="h-9 w-full rounded-xl border border-slate/20 bg-white pl-3 pr-9 font-mono text-xs text-navy outline-none focus:border-navy focus:ring-2 focus:ring-navy/10"
                   />
                   <button
@@ -622,20 +806,7 @@ export function SettingsModal() {
                   </button>
                 </div>
                 <p className="mt-1.5 text-[11px] text-slate">
-                  Lấy API Key tại{" "}
-                  <a
-                    href={
-                      provider === "Gemini"
-                        ? "https://aistudio.google.com/app/apikey"
-                        : "https://platform.openai.com/api-keys"
-                    }
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="font-bold text-navy underline hover:text-brass"
-                  >
-                    {provider === "Gemini" ? "Google AI Studio" : "OpenAI Platform"}
-                  </a>
-                  . Key được lưu cục bộ trên trình duyệt/thiết bị của bạn.
+                  Dán nguyên key vừa sao chép. Key được lưu trên trình duyệt máy này.
                 </p>
               </div>
 
@@ -687,6 +858,8 @@ export function SettingsModal() {
                   />
                 </div>
               </div>
+              </>
+              )}
             </div>
           )}
 
@@ -705,11 +878,7 @@ export function SettingsModal() {
                 />
                 <div className="flex items-center gap-3">
                   <a
-                    href={
-                      savedConfig?.provider === "OpenAI"
-                        ? "https://platform.openai.com/usage"
-                        : "https://aistudio.google.com/usage"
-                    }
+                    href="https://aistudio.google.com/usage"
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1 text-[11px] font-bold text-navy underline hover:text-brass"

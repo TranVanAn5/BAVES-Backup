@@ -1,4 +1,5 @@
 ﻿import { useEffect, useState } from "react";
+import { toast } from "../../utils/systemToast";
 import {
   AlertTriangle,
   ArrowLeft,
@@ -39,6 +40,7 @@ import { useApp } from "../../contexts/AppContext";
 import type { RouteKey } from "../../types/models";
 import { classNames } from "../../utils/format";
 import { PayOsCheckoutModal } from "../commerce/PayOsCheckoutModal";
+import { CheckoutPreviewModal } from "../commerce/CheckoutPreviewModal";
 import { formatVnd } from "../commerce/learnerPlansCatalog";
 import { difficultyLabelVi, planCodeForDifficulty, priceForDifficulty } from "../commerce/scenarioPricing";
 
@@ -533,7 +535,15 @@ function splitNumberedList(text?: string | null, fallback: string[] = []): strin
 }
 
 export function ScenarioDetailPage({ navigate }: { navigate: (route: RouteKey) => void }) {
-  const { currentScenarioVersionId, setCurrentSessionId, setActiveAgents, setActiveDocTarget } = useApp();
+  const {
+    currentScenarioVersionId,
+    currentSessionId,
+    setCurrentSessionId,
+    setCurrentScenarioVersionId,
+    setCurrentScenarioTitle,
+    setActiveAgents,
+    setActiveDocTarget,
+  } = useApp();
 
   const [context, setContext] = useState<ScenarioContextDto | null>(null);
   const [myAssignment, setMyAssignment] = useState<LearnerAssignmentDto | null>(null);
@@ -543,15 +553,21 @@ export function ScenarioDetailPage({ navigate }: { navigate: (route: RouteKey) =
   const [needsPurchase, setNeedsPurchase] = useState(false);
   const [scenarioCatalogId, setScenarioCatalogId] = useState<number | null>(null);
   const [buying, setBuying] = useState(false);
+  const [showBuyPreview, setShowBuyPreview] = useState(false);
   const [checkoutOrder, setCheckoutOrder] = useState<OrderDto | null>(null);
   const [activeTab, setActiveTab] = useState<"context" | "sprints">("context");
   const [sprintPreviews, setSprintPreviews] = useState<ScenarioSprintPreview[]>([]);
 
-  const versionId = currentScenarioVersionId || 1;
+  const versionId = currentScenarioVersionId;
   const scenarioListPrice = priceForDifficulty(context?.difficulty);
 
   useEffect(() => {
     async function loadContext() {
+      if (!versionId) {
+        setContext(null);
+        setLoading(false);
+        return;
+      }
       setLoading(true);
       try {
         const [data, myAsgs, sprintRes, templateRes] = await Promise.allSettled([
@@ -562,6 +578,8 @@ export function ScenarioDetailPage({ navigate }: { navigate: (route: RouteKey) =
         ]);
         if (data.status === "fulfilled") {
           setContext(data.value);
+          // Đồng bộ title; không gọi selectScenarioWorkspace lại để tránh loop clear session
+          setCurrentScenarioTitle(data.value.scenarioTitle || null);
         }
         const templateNameByCode: Record<string, string> = {};
         if (templateRes.status === "fulfilled") {
@@ -632,7 +650,7 @@ export function ScenarioDetailPage({ navigate }: { navigate: (route: RouteKey) =
       setNeedsPurchase(
         !entitlementCoversScenario(ents, {
           scenarioId: match?.id,
-          versionId,
+          versionId: versionId ?? undefined,
           applicationId: match?.applicationId,
           industryId,
           isFreeAccess: Boolean(match?.isFreeAccess) || Boolean(context?.isFreeAccess),
@@ -643,9 +661,19 @@ export function ScenarioDetailPage({ navigate }: { navigate: (route: RouteKey) =
     }
   };
 
+  const openBuyPreview = () => {
+    if (!scenarioCatalogId) {
+      setStartError("Không xác định được kịch bản để mua. Thử tải lại trang.");
+      return;
+    }
+    setStartError(null);
+    setShowBuyPreview(true);
+  };
+
   const handleBuyThisScenario = async () => {
     if (!scenarioCatalogId) {
       setStartError("Không xác định được kịch bản để mua. Thử tải lại trang.");
+      setShowBuyPreview(false);
       return;
     }
     setBuying(true);
@@ -656,6 +684,7 @@ export function ScenarioDetailPage({ navigate }: { navigate: (route: RouteKey) =
       const plan = plans.find((p) => p.code === code);
       if (!plan) {
         setStartError(`Chưa có gói ${code} trên hệ thống. Chạy seed-learner-plans-v2.sql.`);
+        setShowBuyPreview(false);
         return;
       }
       const order = await commerceService.createOrder({
@@ -664,13 +693,15 @@ export function ScenarioDetailPage({ navigate }: { navigate: (route: RouteKey) =
         returnUrl: window.location.href,
         cancelUrl: window.location.href,
       });
+      setShowBuyPreview(false);
       if (order.status === "Paid" || plan.price === 0) {
         await refreshAccess();
-        alert("Đã mở khóa kịch bản này.");
+        toast.alert("Đã mở khóa kịch bản này.");
       } else {
         setCheckoutOrder(order);
       }
     } catch (err: unknown) {
+      setShowBuyPreview(false);
       setStartError(err instanceof Error ? err.message : "Không tạo được đơn mua kịch bản.");
     } finally {
       setBuying(false);
@@ -698,7 +729,7 @@ export function ScenarioDetailPage({ navigate }: { navigate: (route: RouteKey) =
         targetScopeId: scenarioCatalogId,
         targetLabel: label,
       });
-      alert("Đã thêm kịch bản vào giỏ hàng.");
+      toast.alert("Đã thêm kịch bản vào giỏ hàng.");
     } catch (err: unknown) {
       setStartError(err instanceof Error ? err.message : "Không thêm được vào giỏ.");
     } finally {
@@ -707,6 +738,10 @@ export function ScenarioDetailPage({ navigate }: { navigate: (route: RouteKey) =
   };
 
   const handleStartSession = async (targetRoute: RouteKey = "simulation") => {
+    if (!versionId && !myAssignment) {
+      setStartError("Chưa chọn kịch bản. Quay lại thư viện để chọn đề bài.");
+      return;
+    }
     if (needsPurchase && !myAssignment) {
       setStartError("Bạn chưa mua gói cho kịch bản này.");
       return;
@@ -714,14 +749,42 @@ export function ScenarioDetailPage({ navigate }: { navigate: (route: RouteKey) =
     setStarting(true);
     setStartError(null);
     try {
+      const resumeVersionId = versionId ?? myAssignment?.scenarioVersionId;
+      // 1) Ưu tiên tiếp tục phiên đang mở — KHÔNG gọi POST /sessions (tránh tạo #8)
+      if (resumeVersionId) {
+        const open = await simulationService.findOpenSessionForScenario(resumeVersionId);
+        if (open?.id) {
+          setCurrentSessionId(open.id);
+          setCurrentScenarioVersionId(open.scenarioVersionId || resumeVersionId);
+          if (context?.scenarioTitle) setCurrentScenarioTitle(context.scenarioTitle);
+          try {
+            const agents = await simulationService.getSessionAgents(open.id);
+            if (agents?.length) setActiveAgents(agents);
+          } catch {
+            /* ignore — AppContext sẽ load lại */
+          }
+          navigate(targetRoute);
+          return;
+        }
+      }
+
+      // 2) Chỉ tạo phiên mới khi chưa có phiên Active/Submitted
       let session;
       if (myAssignment) {
         session = await assignmentService.startAssignmentSession(myAssignment.id);
       } else {
-        session = await simulationService.startSession(versionId);
+        session = await simulationService.startSession(versionId!);
       }
       if (session?.id) {
         setCurrentSessionId(session.id);
+      }
+      if (session?.scenarioVersionId) {
+        setCurrentScenarioVersionId(session.scenarioVersionId);
+      } else if (versionId) {
+        setCurrentScenarioVersionId(versionId);
+      }
+      if (context?.scenarioTitle) {
+        setCurrentScenarioTitle(context.scenarioTitle);
       }
       if (session?.agents && session.agents.length > 0) {
         setActiveAgents(session.agents);
@@ -805,7 +868,7 @@ export function ScenarioDetailPage({ navigate }: { navigate: (route: RouteKey) =
             <button
               type="button"
               disabled={buying}
-              onClick={() => void handleBuyThisScenario()}
+              onClick={openBuyPreview}
               className="rounded-lg bg-navy px-3 py-1.5 font-bold text-white disabled:opacity-60"
             >
               {buying ? "Đang tạo đơn..." : `Mua kịch bản này · ${formatVnd(scenarioListPrice)}`}
@@ -853,7 +916,7 @@ export function ScenarioDetailPage({ navigate }: { navigate: (route: RouteKey) =
           <div className="rounded-2xl border border-slate/15 bg-white p-6 shadow-sm">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-mono text-xs font-bold text-navy bg-navy/5 px-2.5 py-0.5 rounded-md border border-navy/15">
-                {context?.scenarioCode || "OMNI-001"}
+                {context?.scenarioCode || "—"}
               </span>
               <span className="rounded-md bg-amber-500/15 text-amber-700 px-2.5 py-0.5 text-xs font-bold border border-amber-500/25">
                 {difficultyLabelVi(context?.difficulty)}
@@ -869,12 +932,14 @@ export function ScenarioDetailPage({ navigate }: { navigate: (route: RouteKey) =
             </div>
 
             <h1 className="mt-3 font-display text-xl sm:text-2xl font-extrabold text-navy tracking-tight">
-              {context?.scenarioTitle || "OmniMart - Cải tiến xử lý đơn hàng đa kênh"}
+              {context?.scenarioTitle || (versionId ? "Đang tải đề bài…" : "Chưa chọn kịch bản")}
             </h1>
 
             <p className="mt-2 text-xs leading-relaxed text-slate">
               {context?.businessContext ||
-                "OmniMart là chuỗi 25 siêu thị bán lẻ kết hợp website thương mại điện tử, phục vụ 5.000 - 8.000 đơn hàng/ngày. Hệ thống gặp vấn đề lệch pha dữ liệu tồn kho khả dụng (ATP) giữa kênh trực tuyến và cửa hàng thực tế, dẫn đến tỷ lệ hủy đơn cao."}
+                (versionId
+                  ? "Đang tải bối cảnh nghiệp vụ của kịch bản…"
+                  : "Hãy chọn một kịch bản từ thư viện trước khi xem đề bài.")}
             </p>
           </div>
 
@@ -1093,7 +1158,7 @@ export function ScenarioDetailPage({ navigate }: { navigate: (route: RouteKey) =
                 <button
                   type="button"
                   disabled={buying}
-                  onClick={() => void handleBuyThisScenario()}
+                  onClick={openBuyPreview}
                   className="flex w-full items-center justify-center gap-2 rounded-xl bg-brass px-4 py-3 text-xs font-extrabold text-navy-deep shadow-sm hover:brightness-95 disabled:opacity-60"
                 >
                   {buying
@@ -1125,8 +1190,14 @@ export function ScenarioDetailPage({ navigate }: { navigate: (route: RouteKey) =
                     <MessageSquareText size={16} />
                   </span>
                   <div>
-                    <span className="block text-xs font-bold leading-tight">Phỏng vấn AI</span>
-                    <span className="text-[10px] text-white/70">Trao đổi với Stakeholders</span>
+                    <span className="block text-xs font-bold leading-tight">
+                      {currentSessionId ? "Tiếp tục phỏng vấn AI" : "Phỏng vấn AI"}
+                    </span>
+                    <span className="text-[10px] text-white/70">
+                      {currentSessionId
+                        ? `Phiên #${currentSessionId} · không tạo phiên mới`
+                        : "Trao đổi với Stakeholders"}
+                    </span>
                   </div>
                 </div>
                 <ArrowRight size={14} className="transition-transform group-hover:translate-x-1" />
@@ -1205,6 +1276,31 @@ export function ScenarioDetailPage({ navigate }: { navigate: (route: RouteKey) =
         </aside>
       </div>
 
+      {showBuyPreview && (
+        <CheckoutPreviewModal
+          title="Xác nhận mua kịch bản"
+          confirming={buying}
+          lines={[
+            {
+              id: String(scenarioCatalogId ?? versionId ?? "scenario"),
+              title: context?.scenarioTitle || "Kịch bản",
+              subtitle: [
+                context?.scenarioCode,
+                difficultyLabelVi(context?.difficulty),
+                "Gói 1 · 1 kịch bản",
+              ]
+                .filter(Boolean)
+                .join(" · "),
+              price: scenarioListPrice,
+            },
+          ]}
+          onCancel={() => {
+            if (!buying) setShowBuyPreview(false);
+          }}
+          onConfirm={() => void handleBuyThisScenario()}
+        />
+      )}
+
       {checkoutOrder && (
         <PayOsCheckoutModal
           order={checkoutOrder}
@@ -1215,7 +1311,7 @@ export function ScenarioDetailPage({ navigate }: { navigate: (route: RouteKey) =
           onSuccess={() => {
             setCheckoutOrder(null);
             void refreshAccess();
-            alert("Thanh toán thành công — kịch bản đã được mở khóa.");
+            toast.alert("Thanh toán thành công — kịch bản đã được mở khóa.");
           }}
         />
       )}

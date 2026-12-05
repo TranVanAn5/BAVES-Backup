@@ -1,15 +1,11 @@
 import { useState, useEffect, type ReactNode } from "react";
 import {
-  Award,
   Building2,
-  Cpu,
   Download,
   Edit3,
-  KeyRound,
   Plus,
   RefreshCw,
   Search,
-  ShieldCheck,
   UserCheck,
   Users,
   UserX,
@@ -21,9 +17,8 @@ import {
 import { useApp } from "../../contexts/AppContext";
 import { PageHeader } from "../../components/common/PageHeader";
 import { Button } from "../../components/ui/Button";
-import { userService } from "../../services/userService";
+import { resolveAvatarUrl, userService, USERS_PAGE_SIZE } from "../../services/userService";
 import type { UserProfile } from "../../services/authService";
-import type { AuditLogItem } from "./adminData";
 import {
   catalogService,
   type IndustryItem,
@@ -43,22 +38,25 @@ import {
 } from "../../utils/roles";
 import { AdminOverviewTab } from "./components/AdminOverviewTab";
 import { AdminAuthoringTab } from "./components/AdminAuthoringTab";
+import { AdminDomainsTab } from "./components/AdminDomainsTab";
+import { AdminBabokTab } from "./components/AdminBabokTab";
+import { AdminPaymentsTab } from "./components/AdminPaymentsTab";
 
-type AdminTabId = "overview" | "authoring" | "users" | "domains" | "babok" | "ai" | "audit";
+type AdminTabId = "overview" | "authoring" | "users" | "domains" | "babok" | "payments";
 const VALID_ADMIN_TABS: AdminTabId[] = [
   "overview",
   "authoring",
   "users",
   "domains",
   "babok",
-  "ai",
-  "audit",
+  "payments",
 ];
 
 export function AdminPage() {
-  const { adminTab, setAdminTab, user: currentUser, setByokModalOpen } = useApp();
-  const currentTab = VALID_ADMIN_TABS.includes(adminTab as AdminTabId)
-    ? (adminTab as AdminTabId)
+  const { adminTab, setAdminTab } = useApp();
+  const resolvedTab = adminTab === "audit" ? "payments" : adminTab;
+  const currentTab = VALID_ADMIN_TABS.includes(resolvedTab as AdminTabId)
+    ? (resolvedTab as AdminTabId)
     : "overview";
   const [isRefreshing, setIsRefreshing] = useState(false);
 
@@ -68,7 +66,6 @@ export function AdminPage() {
   const [scenarios, setScenarios] = useState<ScenarioItem[]>([]);
   const [babokTasks, setBabokTasks] = useState<BabokTaskDto[]>([]);
   const [cohorts, setCohorts] = useState<CohortSummaryDto[]>([]);
-  const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>([]);
   const [healthStatus, setHealthStatus] = useState<{
     healthy: boolean;
     latencyMs: number | null;
@@ -76,6 +73,9 @@ export function AdminPage() {
 
   const [searchUser, setSearchUser] = useState("");
   const [filterRole, setFilterRole] = useState<string>("ALL");
+  const [usersPage, setUsersPage] = useState(1);
+  const [usersTotal, setUsersTotal] = useState(0);
+  const [usersTotalPages, setUsersTotalPages] = useState(1);
 
   // In-app Notification / Toast state
   const [toast, setToast] = useState<{ message: string; type: "success" | "info" | "error" } | null>(null);
@@ -89,6 +89,7 @@ export function AdminPage() {
 
   // API Users State
   const [apiUsers, setApiUsers] = useState<UserProfile[]>([]);
+  const [overviewUsers, setOverviewUsers] = useState<UserProfile[]>([]);
   const [isLoadingUsers, setIsLoadingUsers] = useState(false);
   const [userError, setUserError] = useState<string | null>(null);
 
@@ -118,8 +119,8 @@ export function AdminPage() {
   const mapRolesForApi = (roles: string[]) =>
     roles.map((r) => (r === "BAEXPERT" ? "EXPERT" : r));
 
-  // Load users from backend API
-  const loadUsers = async () => {
+  // Load users from backend API (phân trang 10/trang)
+  const loadUsers = async (page = usersPage) => {
     setIsLoadingUsers(true);
     setUserError(null);
     try {
@@ -132,13 +133,27 @@ export function AdminPage() {
       const res = await userService.getUsers({
         search: searchUser.trim() || undefined,
         role: roleFilter,
+        page,
+        pageSize: USERS_PAGE_SIZE,
       });
-      setApiUsers(res || []);
+      setApiUsers(res.items || []);
+      setUsersTotal(res.total);
+      setUsersTotalPages(Math.max(1, res.totalPages));
+      setUsersPage(res.page);
     } catch (err: any) {
       console.warn("Backend users API failed:", err);
       setUserError(err?.message || "Không thể tải danh sách tài khoản từ server.");
     } finally {
       setIsLoadingUsers(false);
+    }
+  };
+
+  const loadOverviewUsers = async () => {
+    try {
+      const res = await userService.getUsers({ page: 1, pageSize: 100 });
+      setOverviewUsers(res.items || []);
+    } catch {
+      // Overview KPI optional — ignore
     }
   };
 
@@ -181,12 +196,13 @@ export function AdminPage() {
   };
 
   useEffect(() => {
-    loadAdminData();
+    void loadAdminData();
+    void loadOverviewUsers();
   }, []);
 
   useEffect(() => {
-    loadUsers();
-  }, [searchUser, filterRole]);
+    void loadUsers(usersPage);
+  }, [searchUser, filterRole, usersPage]);
 
   // Handle Toggle Status via API
   const handleToggleApiUserStatus = async (user: UserProfile) => {
@@ -194,24 +210,12 @@ export function AdminPage() {
     const nextStatus = isCurrentlyActive ? "Suspended" : "Active";
     try {
       await userService.updateUserStatus(user.id, nextStatus);
-      setAuditLogs((prev) => [
-        {
-          id: `aud-${Date.now()}`,
-          timestamp: new Date().toLocaleString("vi-VN"),
-          actor: currentUser?.fullName || "Admin",
-          action: isCurrentlyActive ? "KHÓA TÀI KHOẢN" : "MỞ KHÓA TÀI KHOẢN",
-          target: `${user.fullName} (#${user.id})`,
-          ipAddress: "Client Session",
-          status: "SUCCESS",
-        },
-        ...prev,
-      ]);
       showToast(
         isCurrentlyActive
           ? `Đã khóa tài khoản ${user.fullName} thành công.`
           : `Đã mở khóa tài khoản ${user.fullName} thành công.`
       );
-      await loadUsers();
+      await Promise.all([loadUsers(usersPage), loadOverviewUsers()]);
     } catch (err: any) {
       showToast("Lỗi khi cập nhật trạng thái: " + (err?.message || "Không xác định"), "error");
     }
@@ -277,18 +281,6 @@ export function AdminPage() {
           password: userForm.password,
           roles: apiRoles,
         });
-        setAuditLogs((prev) => [
-          {
-            id: `aud-${Date.now()}`,
-            timestamp: new Date().toLocaleString("vi-VN"),
-            actor: currentUser?.fullName || "Admin",
-            action: "TẠO TÀI KHOẢN",
-            target: `${created.fullName} (#${created.id})`,
-            ipAddress: "Client Session",
-            status: "SUCCESS",
-          },
-          ...prev,
-        ]);
         showToast(`Đã tạo ${created.fullName}.`);
       } else if (userFormMode === "edit" && userFormTarget) {
         const updated = await userService.updateUser(userFormTarget.id, {
@@ -297,22 +289,10 @@ export function AdminPage() {
           newPassword: userForm.password.trim() || null,
           roles: apiRoles,
         });
-        setAuditLogs((prev) => [
-          {
-            id: `aud-${Date.now()}`,
-            timestamp: new Date().toLocaleString("vi-VN"),
-            actor: currentUser?.fullName || "Admin",
-            action: "SỬA TÀI KHOẢN",
-            target: `${updated.fullName} (#${updated.id})`,
-            ipAddress: "Client Session",
-            status: "SUCCESS",
-          },
-          ...prev,
-        ]);
         showToast(`Đã cập nhật ${updated.fullName}.`);
       }
       closeUserForm();
-      await loadUsers();
+      await Promise.all([loadUsers(usersPage), loadOverviewUsers()]);
     } catch (err: any) {
       showToast(err?.message || "Không lưu được tài khoản.", "error");
     } finally {
@@ -320,24 +300,20 @@ export function AdminPage() {
     }
   };
 
-  const learnerCount = apiUsers.filter((u) => isLearnerRole(u.roles)).length;
-  const instructorCount = apiUsers.filter((u) => isInstructorRole(u.roles)).length;
-  const expertCount = apiUsers.filter((u) => isExpertRole(u.roles)).length;
-  const adminCount = apiUsers.filter((u) => isAdminRole(u.roles)).length;
+  const learnerCount = overviewUsers.filter((u) => isLearnerRole(u.roles)).length;
+  const instructorCount = overviewUsers.filter((u) => isInstructorRole(u.roles)).length;
+  const expertCount = overviewUsers.filter((u) => isExpertRole(u.roles)).length;
+  const adminCount = overviewUsers.filter((u) => isAdminRole(u.roles)).length;
 
   const handleRefreshAll = async () => {
     setIsRefreshing(true);
     try {
-      await Promise.all([loadUsers(), loadAdminData()]);
+      await Promise.all([loadUsers(usersPage), loadOverviewUsers(), loadAdminData()]);
       showToast("Đã làm mới dữ liệu từ server!");
     } finally {
       setIsRefreshing(false);
     }
   };
-
-  const storedProvider = localStorage.getItem("baves_ai_provider");
-  const storedModel = localStorage.getItem("baves_ai_model");
-  const hasStoredKey = Boolean(localStorage.getItem("baves_ai_key"));
 
   const tabHeaders: Record<AdminTabId, { title: string; description?: string; actions?: ReactNode }> = {
     overview: {
@@ -371,13 +347,9 @@ export function AdminPage() {
       title: "Khung chuẩn BABOK",
       description: "Vùng tri thức và tác vụ đánh giá năng lực.",
     },
-    ai: {
-      title: "Cấu hình AI",
-      description: "Kết nối BYOK cho mô phỏng và chấm điểm.",
-    },
-    audit: {
-      title: "Nhật ký kiểm toán",
-      description: "Thao tác quản trị trong phiên hiện tại.",
+    payments: {
+      title: "Thanh toán",
+      description: "Doanh thu và các đơn học viên mua gói.",
     },
   };
 
@@ -417,17 +389,13 @@ export function AdminPage() {
 
       {currentTab === "overview" && (
         <AdminOverviewTab
-          users={apiUsers}
+          users={overviewUsers}
           industries={industries}
           applications={applications}
           scenarios={scenarios}
           babokTasks={babokTasks}
           cohorts={cohorts}
-          auditLogs={auditLogs}
           healthStatus={healthStatus}
-          aiConfigured={hasStoredKey}
-          aiProvider={storedProvider}
-          aiModel={storedModel}
           onSelectTab={setAdminTab}
           onRefresh={() => void handleRefreshAll()}
           refreshing={isRefreshing || isLoadingUsers}
@@ -445,7 +413,10 @@ export function AdminPage() {
                 type="text"
                 placeholder="Tìm tên, email, ID..."
                 value={searchUser}
-                onChange={(e) => setSearchUser(e.target.value)}
+                onChange={(e) => {
+                  setSearchUser(e.target.value);
+                  setUsersPage(1);
+                }}
                 className="w-full bg-transparent text-xs font-medium text-navy outline-none placeholder:text-slate/60"
               />
             </div>
@@ -453,15 +424,19 @@ export function AdminPage() {
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex rounded-xl border border-slate/20 bg-offwhite p-1 text-xs">
                 {[
-                  { key: "ALL", label: `Tất cả (${apiUsers.length})` },
-                  { key: "LEARNER", label: `HV (${learnerCount})` },
-                  { key: "INSTRUCTOR", label: `GV (${instructorCount})` },
-                  { key: "BAEXPERT", label: `CG (${expertCount})` },
-                  { key: "ADMIN", label: `Admin (${adminCount})` },
+                  { key: "ALL", label: `Tất cả (${usersTotal})` },
+                  { key: "LEARNER", label: "HV" },
+                  { key: "INSTRUCTOR", label: "GV" },
+                  { key: "BAEXPERT", label: "CG" },
+                  { key: "ADMIN", label: "Admin" },
                 ].map((item) => (
                   <button
                     key={item.key}
-                    onClick={() => setFilterRole(item.key)}
+                    type="button"
+                    onClick={() => {
+                      setFilterRole(item.key);
+                      setUsersPage(1);
+                    }}
                     className={classNames(
                       "cursor-pointer rounded-lg px-2.5 py-1 text-[11px] font-bold transition",
                       filterRole === item.key
@@ -513,8 +488,8 @@ export function AdminPage() {
                       <tr key={u.id} className="transition hover:bg-offwhite/50">
                         <td className="px-4 py-3.5 font-bold text-navy">
                           <div className="flex items-center gap-2.5">
-                            {u.avatarUrl ? (
-                              <img src={u.avatarUrl} alt="" className="h-8 w-8 rounded-full object-cover" />
+                            {resolveAvatarUrl(u.avatarUrl) ? (
+                              <img src={resolveAvatarUrl(u.avatarUrl)} alt="" className="h-8 w-8 rounded-full object-cover" />
                             ) : (
                               <span className="font-display grid h-8 w-8 place-items-center rounded-xl bg-navy/10 text-xs font-bold text-navy">
                                 {u.fullName?.slice(0, 1) || "U"}
@@ -605,201 +580,50 @@ export function AdminPage() {
                 )}
               </tbody>
             </table>
+            {usersTotal > 0 && (
+              <div className="flex flex-col gap-2 border-t border-slate/10 bg-offwhite/40 px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
+                <p className="text-[11px] font-medium text-slate">
+                  Hiển thị{" "}
+                  <span className="font-bold text-navy">
+                    {(usersPage - 1) * USERS_PAGE_SIZE + 1}–
+                    {Math.min(usersPage * USERS_PAGE_SIZE, usersTotal)}
+                  </span>{" "}
+                  / {usersTotal} tài khoản · {USERS_PAGE_SIZE}/trang
+                </p>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={usersPage <= 1 || isLoadingUsers}
+                    onClick={() => setUsersPage((p) => Math.max(1, p - 1))}
+                    className="cursor-pointer rounded-lg border border-slate/20 bg-white px-2.5 py-1 text-[11px] font-bold text-navy transition hover:border-navy/40 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Trước
+                  </button>
+                  <span className="min-w-[4.5rem] text-center text-[11px] font-bold text-navy">
+                    {usersPage} / {usersTotalPages}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={usersPage >= usersTotalPages || isLoadingUsers}
+                    onClick={() => setUsersPage((p) => Math.min(usersTotalPages, p + 1))}
+                    className="cursor-pointer rounded-lg border border-slate/20 bg-white px-2.5 py-1 text-[11px] font-bold text-navy transition hover:border-navy/40 disabled:cursor-not-allowed disabled:opacity-40"
+                  >
+                    Sau
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
         </div>
       )}
 
       {/* TAB 3: DOMAINS & CONTENT */}
-      {currentTab === "domains" && (
-        <div className="space-y-4">
-          <div className="flex justify-between items-center bg-white p-4 rounded-2xl border border-slate/15 shadow-sm">
-            <div>
-              <h3 className="font-display text-sm font-extrabold text-navy">Ngành & Ứng dụng Mô phỏng Doanh nghiệp</h3>
-              <p className="text-xs text-slate">Dữ liệu thực tế từ bảng `content.Industries` và `content.Applications`</p>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-            {industries.length > 0 ? (
-              industries.map((ind) => {
-                const indApps = applications.filter((a) => a.industry?.id === ind.id || a.industry?.code === ind.code);
-                const isActive = ind.status === 1 || ind.status === "Active" || ind.status === "ACTIVE";
-                return (
-                  <div key={ind.id} className="rounded-2xl border border-slate/15 bg-white p-5 shadow-sm space-y-3 transition hover:shadow-md">
-                    <div className="flex items-start justify-between">
-                      <div>
-                        <span className="rounded-md bg-purple-100 text-purple-800 px-2 py-0.5 text-[10px] font-bold uppercase font-mono">
-                          {ind.code}
-                        </span>
-                        <h4 className="mt-1.5 font-display text-base font-extrabold text-navy">{ind.name}</h4>
-                      </div>
-                      <span
-                        className={classNames(
-                          "rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase tracking-wider",
-                          isActive ? "bg-emerald-100 text-emerald-700" : "bg-slate/15 text-slate"
-                        )}
-                      >
-                        {isActive ? "Đang áp dụng" : "Bản nháp"}
-                      </span>
-                    </div>
-                    <p className="text-xs text-slate leading-relaxed">{ind.description || "—"}</p>
-                    {indApps.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 pt-1">
-                        {indApps.map((app) => (
-                          <span
-                            key={app.id}
-                            className="rounded-md border border-slate/15 bg-offwhite px-2 py-0.5 text-[11px] font-semibold text-navy"
-                          >
-                            {app.name} ({app.code})
-                          </span>
-                        ))}
-                      </div>
-                    )}
-                    <div className="flex items-center gap-6 border-t border-slate/10 pt-3 text-xs text-slate">
-                      <span><strong>{indApps.length}</strong> Ứng dụng nghiệp vụ</span>
-                      <span>Thứ tự hiển thị: <strong>{ind.displayOrder}</strong></span>
-                    </div>
-                  </div>
-                );
-              })
-            ) : (
-              <div className="col-span-full py-12 text-center text-xs text-slate bg-white rounded-2xl border border-slate/15">
-                Chưa có ngành lĩnh vực nào trong cơ sở dữ liệu.
-              </div>
-            )}
-          </div>
-        </div>
-      )}
+      {currentTab === "domains" && <AdminDomainsTab onChanged={() => void loadAdminData()} />}
 
       {/* TAB 4: BABOK & RUBRICS */}
-      {currentTab === "babok" && (
-        <div className="space-y-4">
-          <div className="bg-white p-4 rounded-2xl border border-slate/15 shadow-sm">
-            <h3 className="font-display text-sm font-extrabold text-navy">
-              Danh mục Vùng Tri thức & Tác vụ BABOK® v3 trong Database
-            </h3>
-            <p className="text-xs text-slate mt-0.5">
-              Dữ liệu thực tế từ bảng `assessment.BabokTasks` ({babokTasks.length} tác vụ)
-            </p>
-          </div>
+      {currentTab === "babok" && <AdminBabokTab onChanged={() => void loadAdminData()} />}
 
-          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-            {babokTasks.length > 0 ? (
-              babokTasks.map((task) => (
-                <div key={task.id} className="rounded-2xl border border-slate/15 bg-white p-5 shadow-sm space-y-2.5 transition hover:shadow-md">
-                  <div className="flex items-center justify-between">
-                    <span className="rounded-md bg-navy px-2.5 py-0.5 text-[10px] font-bold text-white font-mono">
-                      {task.code}
-                    </span>
-                    <span className="font-bold text-xs text-purple-700 bg-purple-50 px-2 py-0.5 rounded border border-purple-200">
-                      {task.knowledgeAreaCode} · BABOK® {task.babokVersion}
-                    </span>
-                  </div>
-                  <h4 className="font-display text-sm font-extrabold text-navy">{task.name}</h4>
-                  <p className="text-xs text-slate">{task.knowledgeAreaName}</p>
-                  {task.description && (
-                    <p className="text-xs text-slate/80 border-t border-slate/10 pt-2">{task.description}</p>
-                  )}
-                </div>
-              ))
-            ) : (
-              <div className="col-span-full py-12 text-center text-xs text-slate bg-white rounded-2xl border border-slate/15">
-                Chưa có dữ liệu tác vụ BABOK trong cơ sở dữ liệu.
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* TAB 5: AI & CONNECTION */}
-      {currentTab === "ai" && (
-        <div className="space-y-4">
-          <div className="bg-white p-5 rounded-2xl border border-slate/15 shadow-sm flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-            <div>
-              <h3 className="font-display text-sm font-extrabold text-navy">Cấu hình Kết nối AI Runtime (BYOK)</h3>
-              <p className="text-xs text-slate mt-0.5">
-                Thiết lập khóa kết nối AI hiện tại trên trình duyệt hoặc dùng cấu hình mặc định của AI Runtime Server
-              </p>
-            </div>
-            <button
-              onClick={() => setByokModalOpen(true)}
-              className="flex items-center gap-1.5 rounded-xl bg-navy px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-navy-deep transition cursor-pointer"
-            >
-              <KeyRound size={14} />
-              Thiết lập BYOK Key
-            </button>
-          </div>
-
-          <div className="rounded-2xl border border-slate/15 bg-white p-5 shadow-sm space-y-3 text-xs">
-            <div className="flex items-center justify-between border-b border-slate/10 pb-2.5">
-              <span className="text-slate">Nhà cung cấp (Provider) trên trình duyệt:</span>
-              <strong className="font-mono text-navy">{storedProvider || "Mặc định từ AI Runtime (.env)"}</strong>
-            </div>
-            <div className="flex items-center justify-between border-b border-slate/10 pb-2.5">
-              <span className="text-slate">Model đang chọn:</span>
-              <strong className="font-mono text-navy">{storedModel || "Mặc định từ AI Runtime (.env)"}</strong>
-            </div>
-            <div className="flex items-center justify-between">
-              <span className="text-slate">Trạng thái khóa BYOK cá nhân:</span>
-              <span
-                className={classNames(
-                  "rounded-full px-2.5 py-0.5 text-[10px] font-bold",
-                  hasStoredKey ? "bg-emerald-100 text-emerald-700" : "bg-slate-100 text-slate-700"
-                )}
-              >
-                {hasStoredKey ? "Đã cấu hình Key cá nhân" : "Đang dùng Key mặc định của Server"}
-              </span>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* TAB 6: AUDIT LOGS */}
-      {currentTab === "audit" && (
-        <div className="space-y-4">
-          <div className="bg-white p-4 rounded-2xl border border-slate/15 shadow-sm">
-            <h3 className="font-display text-sm font-extrabold text-navy">Nhật ký Thao tác Quản trị</h3>
-            <p className="text-xs text-slate mt-0.5">Danh sách các hành động phân quyền hoặc khóa/mở khóa tài khoản thực tế</p>
-          </div>
-
-          <div className="overflow-hidden rounded-2xl border border-slate/15 bg-white shadow-sm">
-            <table className="w-full text-left text-xs">
-              <thead className="border-b border-slate/15 bg-offwhite/80 font-bold uppercase tracking-wider text-[10px] text-slate">
-                <tr>
-                  <th className="px-4 py-3.5">Thời gian</th>
-                  <th className="px-4 py-3.5">Người thực hiện</th>
-                  <th className="px-4 py-3.5">Hành động</th>
-                  <th className="px-4 py-3.5">Đối tượng tác động</th>
-                  <th className="px-4 py-3.5">Trạng thái</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate/10">
-                {auditLogs.length > 0 ? (
-                  auditLogs.map((log) => (
-                    <tr key={log.id} className="hover:bg-offwhite/50 transition">
-                      <td className="px-4 py-3.5 font-mono text-[11px] text-slate">{log.timestamp}</td>
-                      <td className="px-4 py-3.5 font-bold text-navy">{log.actor}</td>
-                      <td className="px-4 py-3.5 text-navy font-medium">{log.action}</td>
-                      <td className="px-4 py-3.5 text-slate">{log.target}</td>
-                      <td className="px-4 py-3.5">
-                        <span className="rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-                          {log.status}
-                        </span>
-                      </td>
-                    </tr>
-                  ))
-                ) : (
-                  <tr>
-                    <td colSpan={5} className="py-12 text-center text-xs text-slate">
-                      Chưa có nhật ký thao tác quản trị nào phát sinh.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+      {currentTab === "payments" && <AdminPaymentsTab />}
 
       {userFormMode && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy/60 p-4 backdrop-blur-sm">

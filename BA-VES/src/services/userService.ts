@@ -1,9 +1,21 @@
-import { apiClient } from "./apiClient";
+import { API_BASE_URL, apiClient, type PagedList } from "./apiClient";
 import type { UserProfile } from "./authService";
+
+/** Ảnh đại diện lưu trên API (/uploads/...) cần URL tuyệt đối khi hiển thị. */
+export function resolveAvatarUrl(url: string | null | undefined): string | undefined {
+  const raw = (url || "").trim();
+  if (!raw) return undefined;
+  if (/^https?:\/\//i.test(raw) || raw.startsWith("data:") || raw.startsWith("blob:")) return raw;
+  const base = API_BASE_URL.replace(/\/$/, "");
+  return raw.startsWith("/") ? `${base}${raw}` : `${base}/${raw}`;
+}
+
+export const USERS_PAGE_SIZE = 10;
 
 export interface UpdateProfilePayload {
   fullName: string;
   avatarUrl?: string | null;
+  phoneNumber?: string | null;
 }
 
 export interface ChangePasswordPayload {
@@ -44,23 +56,33 @@ export const userService = {
     return apiClient.put<UserProfile>("/api/users/me", payload);
   },
 
+  async uploadAvatar(file: File): Promise<UserProfile> {
+    const form = new FormData();
+    form.append("file", file);
+    return apiClient.postForm<UserProfile>("/api/users/me/avatar", form);
+  },
+
   // POST /api/users/me/change-password: Đổi mật khẩu tài khoản hiện tại
   async changePassword(payload: ChangePasswordPayload): Promise<{ message: string }> {
     return apiClient.post<{ message: string }>("/api/users/me/change-password", payload);
   },
 
-  // GET /api/users: Lấy danh sách tài khoản người dùng (Admin / Instructor)
+  // GET /api/users: Lấy danh sách tài khoản (phân trang backend, mặc định 10/trang)
   async getUsers(params?: {
     search?: string;
     role?: string;
     status?: string | number;
-  }): Promise<UserProfile[]> {
+    page?: number;
+    pageSize?: number;
+  }): Promise<PagedList<UserProfile>> {
     const searchParams = new URLSearchParams();
     if (params?.search) searchParams.append("search", params.search);
     if (params?.role && params.role !== "ALL") searchParams.append("role", params.role);
     if (params?.status !== undefined && params.status !== "ALL") searchParams.append("status", String(params.status));
+    searchParams.append("page", String(params?.page ?? 1));
+    searchParams.append("pageSize", String(params?.pageSize ?? USERS_PAGE_SIZE));
     const qs = searchParams.toString() ? `?${searchParams.toString()}` : "";
-    return apiClient.get<UserProfile[]>(`/api/users${qs}`);
+    return apiClient.getPaged<UserProfile>(`/api/users${qs}`);
   },
 
   // GET /api/users/{id}: Lấy thông tin chi tiết một tài khoản theo ID

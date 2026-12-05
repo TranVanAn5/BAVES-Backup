@@ -1,4 +1,4 @@
-/** Đặc quyền & định vị giá Learner packs 1–4 (+ add-on Expert). Đồng bộ code với seed-learner-plans-v2.sql */
+/** Đặc quyền & định vị giá Learner packs 1–4 (+ add-on Expert / Consultation). Đồng bộ seed-learner-plans-v2.sql */
 
 export type LearnerPlanTier = 1 | 2 | 3 | 4 | "addon";
 
@@ -96,7 +96,7 @@ export const LEARNER_PLAN_META: Record<string, LearnerPlanMeta> = {
       { label: "Mọi Application & scenario trong Industry", included: true },
       { label: "AI chấm — không giới hạn phiên trong hạn gói", included: true },
       { label: "Tặng 4 lượt Expert chấm", included: true },
-      { label: "Cố vấn 1-on-1", included: false },
+      { label: "1 buổi cố vấn 1-on-1", included: true },
     ],
   },
   "PLAN-ALL-ACCESS": {
@@ -112,7 +112,7 @@ export const LEARNER_PLAN_META: Record<string, LearnerPlanMeta> = {
       { label: "Mọi kịch bản published trên BA-VES", included: true },
       { label: "AI chấm — không giới hạn phiên trong hạn gói", included: true },
       { label: "Tặng 8 lượt Expert chấm", included: true },
-      { label: "1 buổi cố vấn 1-on-1", included: true },
+      { label: "3 buổi cố vấn 1-on-1", included: true },
     ],
   },
   "PLAN-EXPERT-1": {
@@ -140,6 +140,36 @@ export const LEARNER_PLAN_META: Record<string, LearnerPlanMeta> = {
     bestFor: "Cần nhiều lần phản biện Expert",
     privileges: [
       { label: "3 lượt Expert chấm hồ sơ BABOK", included: true },
+      { label: "Mở thêm kịch bản", included: false },
+    ],
+  },
+  "PLAN-CONSULT-1": {
+    code: "PLAN-CONSULT-1",
+    tier: "addon",
+    badge: "Add-on · Booking",
+    tagline: "1 buổi cố vấn 1-on-1 với Expert đã chấm",
+    listPriceVnd: 199_000,
+    durationLabel: "Không hết hạn credit",
+    scopeLabel: "Không mở scenario mới",
+    bestFor: "Cần đúng 1 buổi trao đổi sau khi đã được chấm",
+    privileges: [
+      { label: "1 lượt đặt lịch cố vấn 1-on-1", included: true },
+      { label: "Expert chấm hồ sơ", included: false, note: "Dùng add-on Expert" },
+      { label: "Mở thêm kịch bản", included: false },
+    ],
+  },
+  "PLAN-CONSULT-3": {
+    code: "PLAN-CONSULT-3",
+    tier: "addon",
+    badge: "Add-on · Booking · Tiết kiệm",
+    tagline: "3 buổi cố vấn — rẻ hơn ~15% so với mua lẻ",
+    listPriceVnd: 499_000,
+    durationLabel: "Không hết hạn credit",
+    scopeLabel: "Không mở scenario mới",
+    bestFor: "Cần nhiều buổi mentorship với Expert",
+    privileges: [
+      { label: "3 lượt đặt lịch cố vấn 1-on-1", included: true },
+      { label: "Expert chấm hồ sơ", included: false, note: "Dùng add-on Expert" },
       { label: "Mở thêm kịch bản", included: false },
     ],
   },

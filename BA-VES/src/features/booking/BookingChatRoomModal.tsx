@@ -1,4 +1,5 @@
-import { useState, useEffect, useRef } from "react";
+﻿import { useState, useEffect, useRef } from "react";
+import { toast } from "../../utils/systemToast";
 import { AlertCircle, CheckCircle2, Clock, MessageSquare, Send, User, UserCheck, X, FileText, Award, RefreshCcw, Check, Play, ShieldAlert } from "lucide-react";
 import { Button } from "../../components/ui/Button";
 import { Badge } from "../../components/ui/Badge";
@@ -7,12 +8,14 @@ import { classNames } from "../../utils/format";
 import { useApp } from "../../contexts/AppContext";
 import {
   bookingService,
+  getBookingSessionWindow,
+  normalizeBookingStatus,
   type BookingChatDossierDto,
   type ConsultationMessageDto,
-  type ExpertBookingDto,
   type BookingStatus,
 } from "../../services/bookingService";
 import { isAdminRole, isExpertRole, isInstructorRole } from "../../utils/roles";
+import { onRealtime, RealtimeEvents } from "../../services/realtimeClient";
 
 interface BookingChatRoomModalProps {
   bookingId: number;
@@ -50,19 +53,39 @@ export function BookingChatRoomModal({ bookingId, onClose, onStatusChange }: Boo
   };
 
   useEffect(() => {
-    loadChatDossier();
-    // Auto polling messages every 4 seconds
-    const interval = setInterval(loadChatDossier, 4000);
-    return () => clearInterval(interval);
+    void loadChatDossier();
+
+    const unsubMsg = onRealtime(RealtimeEvents.BookingChatMessage, (payload) => {
+      const msg = payload as { bookingId?: number };
+      if (msg?.bookingId === bookingId) void loadChatDossier();
+    });
+    const unsubBooking = onRealtime(RealtimeEvents.BookingUpdated, () => {
+      void loadChatDossier();
+    });
+
+    return () => {
+      unsubMsg();
+      unsubBooking();
+    };
   }, [bookingId]);
 
   useEffect(() => {
     chatBottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages.length]);
 
+  const bookingStatus = dossier ? normalizeBookingStatus(dossier.booking.status) : null;
+  const sessionWindow = dossier ? getBookingSessionWindow(dossier.booking) : null;
+  const chatLocked = Boolean(sessionWindow && !sessionWindow.canOpen && bookingStatus !== "InProgress");
+  const canSendChat =
+    Boolean(dossier) &&
+    !chatLocked &&
+    bookingStatus !== "Completed" &&
+    bookingStatus !== "Cancelled" &&
+    (bookingStatus === "InProgress" || Boolean(sessionWindow?.canStart));
+
   const handleSendMessage = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    if (!inputText.trim() || isSending) return;
+    if (!inputText.trim() || isSending || !canSendChat) return;
 
     const text = inputText.trim();
     setInputText("");
@@ -71,8 +94,9 @@ export function BookingChatRoomModal({ bookingId, onClose, onStatusChange }: Boo
     try {
       const newMsg = await bookingService.sendMessage(bookingId, text);
       setMessages((prev) => [...prev, newMsg]);
+      await loadChatDossier();
     } catch (err: any) {
-      alert(`Lỗi gửi tin nhắn: ${err.message || err}`);
+      toast.alert(`Lỗi gửi tin nhắn: ${err.message || err}`);
       setInputText(text);
     } finally {
       setIsSending(false);
@@ -80,17 +104,26 @@ export function BookingChatRoomModal({ bookingId, onClose, onStatusChange }: Boo
   };
 
   const handleUpdateStatus = async (newStatus: BookingStatus) => {
+    if (newStatus === "InProgress" && sessionWindow && !sessionWindow.canStart) {
+      toast.alert(sessionWindow.reason || "Chưa đến giờ hẹn — không thể bắt đầu.");
+      return;
+    }
     setIsUpdatingStatus(true);
     try {
-      await bookingService.updateBookingStatus(bookingId, {
-        status: newStatus,
-        expertSummaryNote: expertSummaryNote || undefined,
-      });
-      alert(`Đã cập nhật trạng thái buổi trao đổi: ${newStatus}`);
+      if (newStatus === "Completed") {
+        await bookingService.closeSession(bookingId, expertSummaryNote || undefined);
+        toast.alert("Đã đóng buổi trao đổi.");
+      } else {
+        await bookingService.updateBookingStatus(bookingId, {
+          status: newStatus,
+          expertSummaryNote: expertSummaryNote || undefined,
+        });
+        toast.alert(`Đã cập nhật trạng thái buổi trao đổi: ${newStatus}`);
+      }
       await loadChatDossier();
       if (onStatusChange) onStatusChange();
     } catch (err: any) {
-      alert(`Lỗi cập nhật: ${err.message}`);
+      toast.alert(`Lỗi cập nhật: ${err.message}`);
     } finally {
       setIsUpdatingStatus(false);
     }
@@ -157,8 +190,15 @@ export function BookingChatRoomModal({ bookingId, onClose, onStatusChange }: Boo
             <Card className="p-4 border-slate/15 bg-white">
               <div className="flex items-center justify-between">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-slate">Trạng thái buổi hẹn</span>
-                {dossier && getStatusBadge(dossier.booking.status)}
+                {dossier && getStatusBadge(normalizeBookingStatus(dossier.booking.status))}
               </div>
+
+              {sessionWindow?.reason && bookingStatus !== "InProgress" && (
+                <div className="mt-3 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-2 text-[11px] text-amber-900">
+                  <Clock size={13} className="mt-0.5 shrink-0" />
+                  <span>{sessionWindow.reason}</span>
+                </div>
+              )}
 
               <div className="mt-3 space-y-2 text-xs">
                 <div>
@@ -184,7 +224,7 @@ export function BookingChatRoomModal({ bookingId, onClose, onStatusChange }: Boo
                     Thao tác Chuyên gia:
                   </span>
                   <div className="mt-2 flex flex-wrap gap-2">
-                    {dossier?.booking.status === "Pending" && (
+                    {bookingStatus === "Pending" && (
                       <button
                         onClick={() => handleUpdateStatus("Confirmed")}
                         disabled={isUpdatingStatus}
@@ -193,17 +233,28 @@ export function BookingChatRoomModal({ bookingId, onClose, onStatusChange }: Boo
                         <Check size={12} /> Xác nhận hẹn
                       </button>
                     )}
-                    {dossier?.booking.status === "Confirmed" && (
+                    {bookingStatus === "Confirmed" && (
                       <button
                         onClick={() => handleUpdateStatus("InProgress")}
-                        disabled={isUpdatingStatus}
-                        className="flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                        disabled={isUpdatingStatus || !sessionWindow?.canStart}
+                        className="flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 disabled:opacity-50"
+                        title={sessionWindow?.canStart ? undefined : sessionWindow?.reason || "Chưa đến giờ"}
                       >
                         <Play size={12} /> Bắt đầu buổi trao đổi
                       </button>
                     )}
-                    {dossier?.booking.status === "InProgress" && (
+                    {(bookingStatus === "InProgress" || bookingStatus === "Confirmed") && (
                       <div className="w-full space-y-2 mt-2">
+                        <p className="text-[10px] text-slate leading-relaxed">
+                          Mỗi buổi tối đa <strong>2 giờ</strong>. Hệ thống tự đóng khi hết giờ;
+                          bạn có thể đóng sớm bằng nút bên dưới.
+                        </p>
+                        {dossier?.booking.scheduledEndTime && (
+                          <p className="text-[10px] text-slate">
+                            Kết thúc lịch:{" "}
+                            {new Date(dossier.booking.scheduledEndTime).toLocaleString("vi-VN")}
+                          </p>
+                        )}
                         <textarea
                           value={expertSummaryNote}
                           onChange={(e) => setExpertSummaryNote(e.target.value)}
@@ -214,11 +265,16 @@ export function BookingChatRoomModal({ bookingId, onClose, onStatusChange }: Boo
                         <button
                           onClick={() => handleUpdateStatus("Completed")}
                           disabled={isUpdatingStatus}
-                          className="w-full rounded-lg bg-emerald-600 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                          className="w-full rounded-lg bg-rose-600 py-1.5 text-xs font-bold text-white hover:bg-rose-700"
                         >
-                          Hoàn tất buổi cố vấn
+                          Đóng buổi trao đổi
                         </button>
                       </div>
+                    )}
+                    {dossier?.booking.autoClosed && (
+                      <p className="mt-2 text-[10px] font-semibold text-amber-700">
+                        Buổi này đã được hệ thống tự động đóng sau 2 giờ.
+                      </p>
                     )}
                   </div>
                 </div>
@@ -369,18 +425,31 @@ export function BookingChatRoomModal({ bookingId, onClose, onStatusChange }: Boo
 
             {/* Input Bar */}
             <form onSubmit={handleSendMessage} className="border-t border-slate/15 bg-mist/10 p-4">
+              {!canSendChat && (
+                <div className="mb-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] font-semibold text-amber-900">
+                  {sessionWindow?.reason ||
+                    (bookingStatus === "Completed" || bookingStatus === "Cancelled"
+                      ? "Buổi trao đổi đã đóng — không gửi thêm tin."
+                      : "Chưa thể gửi tin nhắn.")}
+                </div>
+              )}
               <div className="flex gap-2">
                 <input
                   type="text"
                   value={inputText}
                   onChange={(e) => setInputText(e.target.value)}
-                  placeholder="Nhập nội dung trao đổi, câu hỏi thắc mắc cho Chuyên gia..."
-                  className="flex-1 rounded-xl border border-slate/20 bg-white px-4 py-2.5 text-xs text-navy outline-none focus:border-navy shadow-xs"
+                  disabled={!canSendChat}
+                  placeholder={
+                    canSendChat
+                      ? "Nhập nội dung trao đổi, câu hỏi thắc mắc cho Chuyên gia..."
+                      : "Chưa đến giờ hẹn — chưa thể nhắn tin"
+                  }
+                  className="flex-1 rounded-xl border border-slate/20 bg-white px-4 py-2.5 text-xs text-navy outline-none focus:border-navy shadow-xs disabled:bg-mist/40 disabled:text-slate"
                 />
                 <Button
                   type="submit"
-                  disabled={!inputText.trim() || isSending}
-                  className="bg-navy hover:bg-navy-light text-white text-xs font-bold px-4 gap-1.5 shadow-sm"
+                  disabled={!canSendChat || !inputText.trim() || isSending}
+                  className="bg-navy hover:bg-navy-light text-white text-xs font-bold px-4 gap-1.5 shadow-sm disabled:opacity-50"
                 >
                   <Send size={14} /> Gửi tin
                 </Button>

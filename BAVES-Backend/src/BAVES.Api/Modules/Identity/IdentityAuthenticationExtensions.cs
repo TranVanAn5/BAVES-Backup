@@ -46,11 +46,26 @@ public static class IdentityAuthenticationExtensions
                     ValidateIssuerSigningKey = true,
                     IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(jwt.SigningKey)),
                     RequireSignedTokens = true, ValidAlgorithms = [SecurityAlgorithms.HmacSha256],
-                    ValidateLifetime = true, RequireExpirationTime = true, ClockSkew = TimeSpan.Zero,
+                    ValidateLifetime = true, RequireExpirationTime = true,
+                    // Cho phép lệch đồng hồ nhẹ; tránh 401 hàng loạt đúng giây hết hạn.
+                    ClockSkew = TimeSpan.FromMinutes(2),
                     NameClaimType = "name", RoleClaimType = JwtTokenService.RoleClaim
                 };
                 options.Events = new JwtBearerEvents
                 {
+                    OnMessageReceived = context =>
+                    {
+                        // SignalR JS client gửi JWT qua ?access_token=...
+                        var accessToken = context.Request.Query["access_token"];
+                        var path = context.HttpContext.Request.Path;
+                        if (!string.IsNullOrEmpty(accessToken) &&
+                            path.StartsWithSegments("/hubs"))
+                        {
+                            context.Token = accessToken;
+                        }
+
+                        return Task.CompletedTask;
+                    },
                     OnTokenValidated = async context =>
                     {
                         var tokens = context.HttpContext.RequestServices.GetRequiredService<IJwtTokenService>();
@@ -60,6 +75,12 @@ public static class IdentityAuthenticationExtensions
                     },
                     OnChallenge = async context =>
                     {
+                        // Hub handshake không trả ProblemDetails JSON.
+                        if (context.Request.Path.StartsWithSegments("/hubs"))
+                        {
+                            return;
+                        }
+
                         context.HandleResponse();
                         context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                         context.Response.Headers.CacheControl = "no-store";

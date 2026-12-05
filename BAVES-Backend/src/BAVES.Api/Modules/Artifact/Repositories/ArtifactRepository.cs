@@ -244,7 +244,26 @@ public sealed class ArtifactRepository(ArtifactDbContext db) : IArtifactReposito
     {
         return await db.ArtifactVersions
             .Include(v => v.Artifact)
+                .ThenInclude(a => a.ArtifactTemplate)
             .FirstOrDefaultAsync(v => v.Id == versionId, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<ArtifactVersion>> GetLatestVersionsBySessionAsync(
+        int sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        var versions = await db.ArtifactVersions
+            .AsNoTracking()
+            .Include(v => v.Artifact)
+                .ThenInclude(a => a.ArtifactTemplate)
+            .Where(v => v.Artifact.SessionId == sessionId)
+            .ToListAsync(cancellationToken);
+
+        return versions
+            .GroupBy(v => v.ArtifactId)
+            .Select(g => g.OrderByDescending(v => v.VersionNo).First())
+            .OrderBy(v => v.Artifact.CreatedAt)
+            .ToList();
     }
 
     public async Task<ArtifactVersionDto> CreateVersionAsync(
@@ -310,6 +329,24 @@ public sealed class ArtifactRepository(ArtifactDbContext db) : IArtifactReposito
             .FirstOrDefaultAsync(s => s.Id == submissionId, cancellationToken);
 
         return entity is null ? null : MapSubmissionToDto(entity);
+    }
+
+    public async Task<IReadOnlyList<SubmissionDto>> GetSubmissionDtosByIdsAsync(
+        IReadOnlyCollection<int> submissionIds,
+        CancellationToken cancellationToken = default)
+    {
+        if (submissionIds.Count == 0)
+        {
+            return Array.Empty<SubmissionDto>();
+        }
+
+        var entities = await db.Submissions
+            .AsNoTracking()
+            .Include(s => s.ArtifactVersion)
+            .Where(s => submissionIds.Contains(s.Id))
+            .ToListAsync(cancellationToken);
+
+        return entities.Select(MapSubmissionToDto).ToList();
     }
 
     public async Task<int> GetNextSubmissionAttemptNoAsync(

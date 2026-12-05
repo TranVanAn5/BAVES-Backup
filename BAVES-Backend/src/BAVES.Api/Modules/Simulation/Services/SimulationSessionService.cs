@@ -64,7 +64,31 @@ public sealed class SimulationSessionService(
                 $"Scenario version with ID {request.ScenarioVersionId} was not found or is not available.");
         }
 
-        // 3. Lấy danh sách stakeholder personas active của version này
+        // 3. Nếu còn phiên Active/Submitted trên cùng scenario → tái sử dụng (không tạo mới).
+        //    Chỉ cho phép attempt mới sau khi phiên trước Completed (nghiệm thu) hoặc Abandoned.
+        var openSessions = await simulationRepository.GetOpenSessionsForLearnerAsync(
+            learnerId, version.Id, cancellationToken);
+        if (openSessions.Count > 0)
+        {
+            var keep = openSessions[0];
+            var nowReuse = DateTimeOffset.UtcNow;
+            var abandonedDuplicates = false;
+            foreach (var other in openSessions.Skip(1))
+            {
+                other.Status = SessionStatus.Abandoned;
+                other.CompletedAt ??= nowReuse;
+                abandonedDuplicates = true;
+            }
+
+            if (abandonedDuplicates)
+            {
+                await simulationRepository.SaveChangesAsync(cancellationToken);
+            }
+
+            return await MapSessionEntityToDtoAsync(keep, cancellationToken);
+        }
+
+        // 4. Lấy danh sách stakeholder personas active của version này
         //    (dùng để khởi tạo SessionAgents ngay khi mở session)
         var activePersonas = await scenarioCatalogService.GetActivePersonasAsync(
             version.Id, cancellationToken);
@@ -76,18 +100,18 @@ public sealed class SimulationSessionService(
                 "This scenario version has no active stakeholder personas. Cannot start a session.");
         }
 
-        // 4. Tính AttemptNo = lần thử tiếp theo của learner trên version này
+        // 5. Tính AttemptNo = lần thử tiếp theo của learner trên version này
         //    (cách tính Max+1 nằm trong Repository)
         var nextAttemptNo = await simulationRepository.GetNextAttemptNoAsync(
             learnerId, version.Id, cancellationToken);
 
         var now = DateTimeOffset.UtcNow;
 
-        // 5. Tạo SimulationSession ở trạng thái Active
+        // 6. Tạo SimulationSession ở trạng thái Active
         var session = new SimulationSession
         {
             ScenarioVersionId = version.Id,
-            AssignmentId = null,                 // MVP: chưa gắn assignment
+            AssignmentId = request.AssignmentId,
             LearnerId = learnerId,
             AttemptNo = nextAttemptNo,
             Status = SessionStatus.Active,
@@ -115,13 +139,25 @@ public sealed class SimulationSessionService(
         await simulationRepository.SaveChangesAsync(cancellationToken);
 
         // 7. Map sang DTO trả về
-        var personaNameById = activePersonas.ToDictionary(p => p.Id);
+        return await MapSessionEntityToDtoAsync(session, cancellationToken);
+    }
+
+    private async Task<SessionDto> MapSessionEntityToDtoAsync(
+        SimulationSession session,
+        CancellationToken cancellationToken)
+    {
+        var personaIds = session.SessionAgents
+            .Select(a => a.PersonaId)
+            .Distinct()
+            .ToList();
+        var personas = await scenarioCatalogService.GetPersonasByIdsAsync(
+            personaIds, cancellationToken);
+
         var agentDtos = session.SessionAgents
             .OrderBy(a => a.PersonaId)
             .Select(a =>
             {
-                personaNameById.TryGetValue(a.PersonaId, out var persona);
-
+                personas.TryGetValue(a.PersonaId, out var persona);
                 return new SessionAgentDto(
                     a.Id,
                     a.PersonaId,
@@ -681,7 +717,7 @@ public sealed class SimulationSessionService(
         int sessionId,
         CancellationToken cancellationToken = default)
     {
-        var session = await simulationRepository.GetSessionWithAgentsAsync(
+        var session = await simulationRepository.GetSessionWithAgentsTrackedAsync(
             learnerId, sessionId, cancellationToken);
 
         if (session is null)
@@ -710,7 +746,7 @@ public sealed class SimulationSessionService(
         int sessionId,
         CancellationToken cancellationToken = default)
     {
-        var session = await simulationRepository.GetSessionWithAgentsAsync(
+        var session = await simulationRepository.GetSessionWithAgentsTrackedAsync(
             learnerId, sessionId, cancellationToken);
 
         if (session is null)
@@ -730,6 +766,54 @@ public sealed class SimulationSessionService(
             session.CompletedAt = DateTimeOffset.UtcNow;
             await simulationRepository.SaveChangesAsync(cancellationToken);
         }
+
+        return await GetSessionByIdAsync(learnerId, sessionId, cancellationToken);
+    }
+
+    public async Task<SessionDto?> ReopenSessionAsync(
+        int learnerId,
+        int sessionId,
+        CancellationToken cancellationToken = default)
+    {
+        var session = await simulationRepository.GetSessionWithAgentsTrackedAsync(
+            learnerId, sessionId, cancellationToken);
+
+        if (session is null)
+        {
+            return null;
+        }
+
+        if (session.Status == SessionStatus.Abandoned)
+        {
+            throw new ConflictException(
+                "Cannot reopen a session that has already been abandoned.");
+        }
+
+        // Đã Active/Submitted → idempotent (coi như đang làm lại).
+        if (session.Status is SessionStatus.Active or SessionStatus.Submitted)
+        {
+            return await GetSessionByIdAsync(learnerId, sessionId, cancellationToken);
+        }
+
+        if (session.Status != SessionStatus.Completed)
+        {
+            throw new ConflictException(
+                $"Cannot reopen a session in status '{session.Status}'.");
+        }
+
+        // Chỉ một phiên đang làm / scenario: abandon các phiên Active/Submitted khác.
+        var openSessions = await simulationRepository.GetOpenSessionsForLearnerAsync(
+            learnerId, session.ScenarioVersionId, cancellationToken);
+        var now = DateTimeOffset.UtcNow;
+        foreach (var other in openSessions.Where(s => s.Id != session.Id))
+        {
+            other.Status = SessionStatus.Abandoned;
+            other.CompletedAt ??= now;
+        }
+
+        session.Status = SessionStatus.Active;
+        session.CompletedAt = null;
+        await simulationRepository.SaveChangesAsync(cancellationToken);
 
         return await GetSessionByIdAsync(learnerId, sessionId, cancellationToken);
     }

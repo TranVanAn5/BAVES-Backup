@@ -7,6 +7,11 @@ using BAVES.Api.Modules.Content.Repositories;
 using BAVES.Api.Modules.Content.Repositories.Interfaces;
 using BAVES.Api.Modules.Identity.Data;
 using BAVES.Api.Modules.Identity.Models.Entities;
+using BAVES.Api.Modules.Notifications.Data;
+using BAVES.Api.Modules.Notifications.Repositories;
+using BAVES.Api.Modules.Notifications.Repositories.Interfaces;
+using BAVES.Api.Modules.Notifications.Services;
+using BAVES.Api.Modules.Notifications.Services.Interfaces;
 using BAVES.Api.Modules.Planning.Data;
 using BAVES.Api.Modules.Planning.Repositories;
 using BAVES.Api.Modules.Planning.Repositories.Interfaces;
@@ -46,6 +51,7 @@ public static class DependencyInjection
         AddModuleContext<ArtifactDbContext>(services, connectionString, "artifact");
         AddModuleContext<AssessmentDbContext>(services, connectionString, "assessment");
         AddModuleContext<CommerceDbContext>(services, connectionString, "commerce");
+        AddModuleContext<NotificationDbContext>(services, connectionString, "notification");
 
         services
             .AddIdentityCore<ApplicationUser>(options =>
@@ -76,6 +82,9 @@ public static class DependencyInjection
 
         services.AddScoped<BAVES.Api.Modules.Content.Services.Interfaces.IContentReadService,
             BAVES.Api.Modules.Content.Services.ContentReadService>();
+
+        services.AddScoped<BAVES.Api.Modules.Content.Services.Interfaces.IContentCatalogService,
+            BAVES.Api.Modules.Content.Services.ContentCatalogService>();
 
         services.AddScoped<BAVES.Api.Modules.Scenario.Repositories.Interfaces.IScenarioAuthoringRepository,
             BAVES.Api.Modules.Scenario.Repositories.ScenarioAuthoringRepository>();
@@ -109,6 +118,8 @@ public static class DependencyInjection
 
         services.AddScoped<BAVES.Api.Modules.Artifact.Services.Interfaces.IArtifactService,
             BAVES.Api.Modules.Artifact.Services.ArtifactService>();
+        services.AddScoped<BAVES.Api.Modules.Artifact.Services.Interfaces.IDocImageStorageService,
+            BAVES.Api.Modules.Artifact.Services.DocImageStorageService>();
 
         services.AddScoped<BAVES.Api.Modules.Assessment.Repositories.Interfaces.IAssessmentRepository,
             BAVES.Api.Modules.Assessment.Repositories.AssessmentRepository>();
@@ -122,6 +133,9 @@ public static class DependencyInjection
         services.AddScoped<BAVES.Api.Modules.Assessment.Services.Interfaces.IBookingService,
             BAVES.Api.Modules.Assessment.Services.BookingService>();
 
+        services.AddHostedService<BAVES.Api.Modules.Assessment.Services.BookingAutoCloseHostedService>();
+        services.AddHostedService<BAVES.Api.Modules.Assessment.Services.ExpertAvailabilityReminderHostedService>();
+
         services.AddScoped<BAVES.Api.Modules.Training.Repositories.Interfaces.ICohortRepository,
             BAVES.Api.Modules.Training.Repositories.CohortRepository>();
 
@@ -133,6 +147,11 @@ public static class DependencyInjection
 
         services.AddScoped<BAVES.Api.Modules.Training.Services.Interfaces.IAssignmentService,
             BAVES.Api.Modules.Training.Services.AssignmentService>();
+
+        services.AddScoped<BAVES.Api.Modules.Training.Repositories.Interfaces.IInstructorChatRepository,
+            BAVES.Api.Modules.Training.Repositories.InstructorChatRepository>();
+        services.AddScoped<BAVES.Api.Modules.Training.Services.Interfaces.IInstructorChatService,
+            BAVES.Api.Modules.Training.Services.InstructorChatService>();
 
         services.AddHttpClient<BAVES.Api.Modules.Scenario.Services.Interfaces.IAiRuntimeClient,
             BAVES.Api.Modules.Scenario.Services.AiRuntimeClient>(client =>
@@ -159,6 +178,13 @@ public static class DependencyInjection
         services.AddScoped<BAVES.Api.Modules.Commerce.Services.Interfaces.IScenarioPurchaseTargetLookup, BAVES.Api.Modules.Commerce.Services.ScenarioPurchaseTargetLookup>();
         services.AddHttpClient<BAVES.Api.Modules.Commerce.Gateways.PayOsGateway>();
         services.AddScoped<BAVES.Api.Modules.Commerce.Gateways.IPaymentGateway, BAVES.Api.Modules.Commerce.Gateways.PayOsGateway>();
+
+        // Module Notification - Repositories
+        services.AddScoped<INotificationRepository, NotificationRepository>();
+
+        // Module Notification - Services
+        services.AddScoped<INotificationService, NotificationService>();
+        services.AddScoped<INotificationPublisher, NotificationPublisher>();
 
         return services;
     }
